@@ -1,0 +1,307 @@
+import { createHmac, randomUUID } from 'node:crypto';
+import { createServer, type Server } from 'node:http';
+import { expect, test, type Page } from '@playwright/test';
+import { API, pedir, sql, superToken, type EmpresaTeste } from './apoio';
+import { deslocar, empresaComBase, entregadorOnline } from './apoio-entregas';
+
+/** Integração com o FarmaERP (docs/FARMAERP.md): rotas /erp/v1, pedidos com ack e webhook assinado. */
+
+const longeDeTudo = () => ({ lat: -16 - Math.random() * 2, lon: -54 - Math.random() * 2 });
+const ip = () => `10.98.${Math.floor(Math.random() * 250)}.${Math.floor(Math.random() * 250)}`;
+const SEMPRE_ABERTA = Array.from({ length: 7 }, () => [{ inicio: '00:00', fim: '23:59' }]);
+const ITENS = [{ codigo: '10', nome: 'Dipirona 500 mg', precoCentavos: 1290, estoque: 50, codigoBarras: '7890000000001' }];
+const PORTA = 8095;
+
+/** Chamada às rotas do FarmaERP, como ele faz: sem seguir redirecionamento. */
+async function erp(caminho: string, opcoes: { chave?: string; metodo?: string; corpo?: unknown } = {}) {
+  const r = await fetch(`${API}/erp/v1${caminho}`, {
+    method: opcoes.metodo ?? 'GET',
+    redirect: 'manual',
+    headers: { ...(opcoes.chave ? { Authorization: `Bearer ${opcoes.chave}` } : {}), ...(opcoes.corpo !== undefined ? { 'Content-Type': 'application/json' } : {}) },
+    body: opcoes.corpo !== undefined ? JSON.stringify(opcoes.corpo) : undefined,
+  });
+  return { status: r.status, j: await r.json().catch(() => null) };
+}
+
+/** O cache de endereços responde no lugar do Nominatim (os testes nunca procuram na internet). */
+async function enderecoConhecido(texto: string, ponto: { lat: number; lon: number } | null) {
+  const chave = texto.normalize('NFD').replace(/[̀-ͯ]/g, '').toLowerCase().replace(/[^a-z0-9]+/g, ' ').trim();
+  const resultados = ponto ? [{ ...ponto, endereco: texto }] : [];
+  await sql(`INSERT INTO cache_geocodificacao (chave, resultados, criado_em) VALUES ($1, $2, now()) ON CONFLICT (chave) DO UPDATE SET resultados = $2, criado_em = now()`, [chave, JSON.stringify(resultados)]);
+}
+
+const entrega = (endereco: string, extra: Record<string, unknown> = {}) => ({
+  id: randomUUID(),
+  sale: { code: `3-${Math.floor(Math.random() * 999999)}`, sold_at: new Date().toISOString(), total: '57.80', items: [{ description: 'DIPIRONA 500MG C/10 COMP', quantity: '2' }] },
+  recipient: { name: 'Maria Exemplo', phone: '41999990000' },
+  address: endereco,
+  note: 'Interfone quebrado',
+  paid: true,
+  amount_to_collect: '0.00',
+  ...extra,
+});
+
+async function lojaFarmaerp() {
+  const tokenSuper = await superToken();
+  const emp = await empresaComBase(tokenSuper);
+  const C = longeDeTudo();
+  expect((await pedir('PUT', '/entregas/config', { token: emp.adminToken, corpo: { base: { ...C, endereco: 'Rua da Farmácia, 1' }, raioAtendimentoKm: 10 } })).status).toBe(200);
+  await sql(`UPDATE empresas SET nome_fantasia = $2 WHERE id = $1`, [emp.id, `Farmácia ${emp.id.slice(0, 4)}`]);
+  const r = await pedir('POST', '/entregas/farmaerp/chave', { token: emp.adminToken });
+  expect(r.status, JSON.stringify(r.j)).toBe(200);
+  return { tokenSuper, emp, C, chave: r.j.chave as string, nome: `Farmácia ${emp.id.slice(0, 4)}` };
+}
+
+async function fazerChamada(t: string, ent: { id: string; token: string }, chamadaId: string, C: { lat: number; lon: number }, D: { lat: number; lon: number }) {
+  await pedir('POST', `/entregas/chamadas/${chamadaId}/parar-distribuicao`, { token: t });
+  expect((await pedir('POST', `/entregas/chamadas/${chamadaId}/oferecer`, { token: t, corpo: { entregadorId: ent.id } })).status).toBeLessThan(300);
+  const of = await pedir('GET', '/entregador/oferta', { token: ent.token });
+  await pedir('POST', `/entregador/ofertas/${of.j.id}/aceitar`, { token: ent.token });
+  const av = (corpo: Record<string, unknown>) => pedir('POST', `/entregador/chamadas/${chamadaId}/avancar`, { token: ent.token, corpo });
+  await av({ para: 'NA_COLETA', ...C, precisao: 5 });
+  await av({ para: 'COLETADA', ...C, volumes: 1 });
+  await av({ para: 'NO_DESTINO', ...D, precisao: 5 });
+  const codigo = (await pedir('GET', `/entregas/chamadas/${chamadaId}`, { token: t })).j.codigoConfirmacao;
+  expect((await av({ para: 'CONCLUIDA', ...D, codigo, volumesEntregues: 1 })).j.situacao).toBe('CONCLUIDA');
+}
+
+const linhaDaEntrega = async (empresaId: string, codigo: string) => (await sql(`SELECT * FROM pedidos_erp_entrega WHERE empresa_id = $1 AND codigo = $2`, [empresaId, codigo]))[0];
+
+test('FarmaERP: chave, loja inativa, outra loja, entrega repetida, cancelamento e limite', async () => {
+  test.setTimeout(120_000);
+  const { tokenSuper, emp, C, chave, nome } = await lojaFarmaerp();
+  const outra = await lojaFarmaerp();
+
+  expect(await erp('/ping')).toEqual({ status: 401, j: { code: 'BAD_KEY' } });
+  expect(await erp('/ping', { chave: 'flw_chaveQueNaoExiste_123456' })).toEqual({ status: 401, j: { code: 'BAD_KEY' } });
+  expect(await erp('/ping', { chave: 'nao-e-chave' })).toEqual({ status: 401, j: { code: 'BAD_KEY' } });
+  expect(await erp('/ping', { chave })).toEqual({ status: 200, j: { store: nome } });
+  // A chave da API da etapa 14 não entra aqui, nem esta lá.
+  expect((await pedir('GET', '/integracao/entregas/v1/chamadas?referencia=x', { token: chave })).status).toBe(401);
+
+  // Entrega nova, repetida e inválida.
+  const D = deslocar(C, 1500);
+  await enderecoConhecido('Rua das Flores, 100 - Centro', D);
+  const e1 = entrega('Rua das Flores, 100 - Centro');
+  const criada = await erp('/deliveries', { chave, metodo: 'POST', corpo: e1 });
+  expect(criada.status).toBe(201);
+  expect(criada.j.id).toMatch(/^FE-\d+$/);
+  expect(await erp('/deliveries', { chave, metodo: 'POST', corpo: e1 })).toEqual({ status: 200, j: { id: criada.j.id } });
+  expect(await erp('/deliveries', { chave, metodo: 'POST', corpo: { ...entrega(''), address: '  ' } })).toEqual({ status: 422, j: { code: 'INVALID_ADDRESS' } });
+  expect(await erp('/deliveries', { chave, metodo: 'POST', corpo: { ...entrega('Rua X, 1'), id: 'x' } })).toEqual({ status: 422, j: { code: 'INVALID_ID' } });
+
+  // Em segundo plano: o endereço vai para o mapa e a chamada abre sozinha.
+  await expect.poll(async () => (await linhaDaEntrega(emp.id, criada.j.id))?.chamada_id ?? null, { timeout: 30_000 }).not.toBeNull();
+  const painel = (await pedir('GET', '/entregas/pedidos-erp', { token: emp.adminToken })).j;
+  const linha = painel.pedidos.find((p: { codigo: string }) => p.codigo === criada.j.id);
+  expect(linha).toMatchObject({ origem: 'FARMAERP', cliente: 'Maria Exemplo', observacao: 'Interfone quebrado', farmaerp: { venda: e1.sale.code, totalCentavos: 5780, cancelada: false } });
+  const chamada = (await pedir('GET', `/entregas/chamadas/${linha.chamada.id}`, { token: emp.adminToken })).j;
+  expect(chamada.observacao).toBe(`FarmaERP · venda ${e1.sale.code}`);
+  expect(JSON.stringify(chamada)).not.toContain('DIPIRONA');
+
+  // Outra loja não cancela; esta cancela (a chamada aberta é cancelada), e repetir também dá 200.
+  expect(await erp(`/deliveries/${criada.j.id}/cancel`, { chave: outra.chave, metodo: 'POST', corpo: { reason: 'sale_cancelled' } })).toEqual({ status: 404, j: { code: 'NOT_FOUND' } });
+  // Na outra loja, o mesmo id do FarmaERP é outra entrega, com a numeração dela.
+  expect((await erp('/deliveries', { chave: outra.chave, metodo: 'POST', corpo: e1 })).status).toBe(201);
+  expect(await erp(`/deliveries/${criada.j.id}/cancel`, { chave, metodo: 'POST', corpo: { reason: 'sale_cancelled' } })).toEqual({ status: 200, j: { id: criada.j.id } });
+  expect((await erp(`/deliveries/${criada.j.id}/cancel`, { chave, metodo: 'POST', corpo: { reason: 'sale_cancelled' } })).status).toBe(200);
+  expect((await pedir('GET', `/entregas/chamadas/${linha.chamada.id}`, { token: emp.adminToken })).j.situacao).toBe('CANCELADA');
+  expect((await pedir('POST', '/entregas/chamadas', { token: emp.adminToken, corpo: { tipo: 'ENTREGA', origem: { ...C, endereco: 'Rua da Farmácia, 1', contato: '', telefone: '', instrucoes: '' }, destino: { ...D, endereco: 'Rua das Flores, 100', contato: '', telefone: '', instrucoes: '' }, serieEsperada: null, observacao: '', pedidoErpId: linha.id } })).j.message).toMatch(/foi cancelada/);
+
+  // Entregue não cancela.
+  const e2 = entrega('Rua das Flores, 100 - Centro');
+  const segunda = (await erp('/deliveries', { chave, metodo: 'POST', corpo: e2 })).j.id;
+  await expect.poll(async () => (await linhaDaEntrega(emp.id, segunda))?.chamada_id ?? null, { timeout: 30_000 }).not.toBeNull();
+  const ent = await entregadorOnline(tokenSuper, deslocar(C, 40), `Fê${randomUUID().slice(0, 4)} Teste`);
+  await fazerChamada(emp.adminToken, ent, (await linhaDaEntrega(emp.id, segunda)).chamada_id, C, D);
+  expect(await erp(`/deliveries/${segunda}/cancel`, { chave, metodo: 'POST', corpo: { reason: 'sale_cancelled' } })).toEqual({ status: 409, j: { code: 'ALREADY_DELIVERED' } });
+
+  // Endereço que o mapa não acha: fica esperando a empresa, sem recusar a venda.
+  await enderecoConhecido('Lugar Que Nao Existe, 9', null);
+  const sem = (await erp('/deliveries', { chave, metodo: 'POST', corpo: entrega('Lugar Que Nao Existe, 9') })).j.id;
+  await expect.poll(async () => (await linhaDaEntrega(emp.id, sem))?.mensagem ?? '', { timeout: 30_000 }).toMatch(/não achado no mapa/);
+
+  // Loja inativa.
+  await sql(`UPDATE empresas SET ativa = false WHERE id = $1`, [emp.id]);
+  expect(await erp('/ping', { chave })).toEqual({ status: 403, j: { code: 'STORE_INACTIVE' } });
+  await sql(`UPDATE empresas SET ativa = true WHERE id = $1`, [emp.id]);
+
+  // Registro: rota, status e loja, sem a chave nem o corpo.
+  const registro = await sql(`SELECT metodo, rota, status FROM chamadas_farmaerp WHERE empresa_id = $1`, [emp.id]);
+  expect(registro.map((r) => `${r.metodo} ${r.rota} ${r.status}`)).toEqual(expect.arrayContaining(['GET /api/erp/v1/ping 200', 'POST /api/erp/v1/deliveries 201', 'POST /api/erp/v1/deliveries/:id/cancel 409', 'GET /api/erp/v1/ping 403']));
+  expect(JSON.stringify(registro)).not.toContain('flw_');
+
+  // Limite de 120 por minuto por chave.
+  let ultimo = 200;
+  for (let i = 0; i < 125 && ultimo !== 429; i++) ultimo = (await erp('/ping', { chave: outra.chave })).status;
+  expect(ultimo).toBe(429);
+  expect(await erp('/ping', { chave: outra.chave })).toEqual({ status: 429, j: { code: 'RATE_LIMITED' } });
+  expect((await erp('/ping', { chave })).status).toBe(200);
+
+  // Outra chave: a anterior para na hora.
+  const nova = (await pedir('POST', '/entregas/farmaerp/chave', { token: emp.adminToken })).j.chave;
+  expect((await erp('/ping', { chave })).status).toBe(401);
+  expect((await erp('/ping', { chave: nova })).status).toBe(200);
+  await sql(`UPDATE entregadores SET online = false WHERE id = $1`, [ent.id]);
+});
+
+/** Loja com entrega para os pedidos do Flow. */
+async function lojaDePedidos(empresa: EmpresaTeste): Promise<string> {
+  const codigo = randomUUID().replace(/-/g, '').slice(0, 12);
+  const config = {
+    colunaCodigo: 'codigo', colunaNome: 'descricao', colunaPreco: 'preco', colunaPrecoDe: null, colunaUnidade: null, colunaCategoria: null, colunaEstoque: 'estoque', colunaCodigoBarras: null, comFotos: false,
+    pedidoMinimoCentavos: null,
+    modalidades: { ENTREGA: { ativa: true, precoCentavos: 500 }, AGENDADA: { ativa: false, precoCentavos: 0 }, EXPRESSA: { ativa: false, precoCentavos: 0 }, RETIRADA: { ativa: true, precoCentavos: 0 } },
+    mensagem: '', enderecoRetirada: 'Rua das Flores, 100', agendamento: { dias: 3, duracaoMinutos: 120 }, impressoraFolhaId: null,
+  };
+  await sql(`UPDATE empresas SET horario_funcionamento = $2 WHERE id = $1`, [empresa.id, JSON.stringify(SEMPRE_ABERTA)]);
+  await sql(`INSERT INTO configuracoes_pedidos (id, empresa_id, ativo, codigo_link, config, itens, quantidade_itens, dados_em, validade_minutos, atualizado_em) VALUES ($1, $2, true, $3, $4, $5, 1, now() at time zone 'utc', 120, now())`, [randomUUID(), empresa.id, codigo, JSON.stringify(config), JSON.stringify(ITENS)]);
+  return codigo;
+}
+
+async function novoPedido(loja: string, empresaId: string) {
+  const endereco = { cep: '80000000', rua: 'Rua Exemplo', numero: '50', semNumero: false, complemento: '', bairro: 'Centro', cidade: 'Curitiba', uf: 'PR' };
+  const r = await pedir('POST', `/loja/${loja}/pedidos`, { corpo: { itens: [{ codigo: '10', quantidade: 1, precoCentavos: 1290 }], nome: 'João Exemplo', telefone: '41988880000', modalidade: 'ENTREGA', endereco, agendamento: null, pagamento: 'DINHEIRO', trocoParaCentavos: 10000, observacao: 'Sem troco para 100' }, ip: ip() });
+  expect(r.status, JSON.stringify(r.j)).toBe(201);
+  return (await sql<{ id: string; numero: number }>(`SELECT id, numero FROM pedidos WHERE empresa_id = $1 ORDER BY criado_em DESC LIMIT 1`, [empresaId]))[0];
+}
+
+test('FarmaERP: pedidos pendentes com ack e webhook assinado que aguenta o 404', async () => {
+  test.setTimeout(150_000);
+  const recebidos: { url: string; corpo: string; cabecalhos: Record<string, string | string[] | undefined> }[] = [];
+  let respostas404 = 1;
+  const servidor: Server = createServer((req, res) => {
+    let corpo = '';
+    req.on('data', (p) => (corpo += p));
+    req.on('end', () => {
+      recebidos.push({ url: req.url ?? '', corpo, cabecalhos: req.headers });
+      // A rota do FarmaERP ainda não existe: os primeiros avisos dão 404 e a fila tenta de novo.
+      if (respostas404-- > 0) res.writeHead(404).end();
+      else res.writeHead(200).end('ok');
+    });
+  });
+  await new Promise<void>((ok) => servidor.listen(PORTA, ok));
+  try {
+    const { tokenSuper, emp, C, chave } = await lojaFarmaerp();
+    const filial = randomUUID();
+    expect((await pedir('PUT', '/entregas/farmaerp', { token: emp.adminToken, corpo: { filialId: filial, apiUrl: 'http://erp.exemplo.com.br', chamarAutomatico: true } })).j.message).toMatch(/https/);
+    expect((await pedir('PUT', '/entregas/farmaerp', { token: emp.adminToken, corpo: { filialId: 'abc', apiUrl: 'https://erp.exemplo.com.br', chamarAutomatico: true } })).j.message).toMatch(/uuid/);
+    expect((await pedir('PUT', '/entregas/farmaerp', { token: emp.adminToken, corpo: { filialId: filial, apiUrl: 'https://erp.exemplo.com.br', chamarAutomatico: true } })).status).toBe(200);
+    // Só os testes mandam para a rede local (WEBHOOK_PERMITE_REDE_INTERNA).
+    await sql(`UPDATE integracoes_farmaerp SET api_url = $2 WHERE empresa_id = $1`, [emp.id, `http://localhost:${PORTA}`]);
+
+    const loja = await lojaDePedidos(emp);
+    const p1 = await novoPedido(loja, emp.id);
+    const pendentes = await erp('/orders?status=pending', { chave });
+    expect(pendentes.status).toBe(200);
+    expect(pendentes.j.orders).toEqual([
+      {
+        id: String(p1.numero),
+        status: 'new',
+        fulfillment: 'delivery',
+        delivery_address: 'Rua Exemplo, 50 - Centro - Curitiba/PR',
+        prepaid: false,
+        note: 'Sem troco para 100; Pagamento: Dinheiro, troco para R$ 100,00; Taxa de entrega R$ 5,00',
+        customer: { name: 'João Exemplo', document: null, phone: '41988880000', email: null },
+        items: [{ barcode: '7890000000001', product_code: '10', quantity: '1', unit_price: '12.90' }],
+      },
+    ]);
+    expect(await erp('/orders?status=todos', { chave })).toEqual({ status: 422, j: { code: 'INVALID_STATUS' } });
+    expect(await erp(`/orders/${p1.numero}/ack`, { chave, metodo: 'POST', corpo: { quote_code: 'F000123', result: 'talvez' } })).toEqual({ status: 422, j: { code: 'INVALID_RESULT' } });
+    expect(await erp('/orders/999999/ack', { chave, metodo: 'POST', corpo: { quote_code: 'F1', result: 'created' } })).toEqual({ status: 404, j: { code: 'NOT_FOUND' } });
+    expect((await erp(`/orders/${p1.numero}/ack`, { chave, metodo: 'POST', corpo: { quote_code: 'F000123', result: 'created' } })).status).toBe(200);
+    expect((await erp(`/orders/${p1.numero}/ack`, { chave, metodo: 'POST', corpo: { quote_code: 'F000123', result: 'created' } })).status).toBe(200);
+    expect((await erp('/orders?status=pending', { chave })).j.orders).toEqual([]);
+    expect((await pedir('GET', `/pedidos/${p1.id}`, { token: emp.adminToken })).j.farmaerp).toMatchObject({ orcamento: 'F000123', resultado: 'created' });
+
+    // Cancelado no Flow depois do ack: volta como cancelled até o novo ack.
+    expect((await pedir('POST', `/pedidos/${p1.id}/situacao`, { token: emp.adminToken, corpo: { situacao: 'CANCELADO', motivo: 'Cliente desistiu' } })).status).toBeLessThan(300);
+    expect((await erp('/orders?status=pending', { chave })).j.orders).toEqual([expect.objectContaining({ id: String(p1.numero), status: 'cancelled' })]);
+    expect((await erp(`/orders/${p1.numero}/ack`, { chave, metodo: 'POST', corpo: { quote_code: 'F000123', result: 'cancelled' } })).status).toBe(200);
+    expect((await erp('/orders?status=pending', { chave })).j.orders).toEqual([]);
+
+    // Webhook: o order.created chega depois do 404, assinado com a chave da loja.
+    const doPedido = () => recebidos.filter((r) => r.url.includes(filial) && r.corpo.includes('"order.created"') && r.corpo.includes(`"${p1.numero}"`));
+    await expect.poll(() => doPedido().length, { timeout: 60_000 }).toBeGreaterThanOrEqual(2);
+    const aviso = doPedido()[1];
+    expect(aviso.url).toBe(`/integrations/flow/branches/${filial}/webhook`);
+    expect(JSON.parse(aviso.corpo)).toEqual({ event: 'order.created', order_id: String(p1.numero) });
+    const momento = aviso.cabecalhos['x-flow-timestamp'] as string;
+    expect(Math.abs(Date.now() / 1000 - Number(momento))).toBeLessThan(300);
+    expect(aviso.cabecalhos['x-flow-signature']).toBe(`sha256=${createHmac('sha256', chave).update(`${momento}.${aviso.corpo}`).digest('hex')}`);
+    expect(aviso.cabecalhos['content-type']).toContain('application/json');
+
+    // Entrega: aceita e sai para entrega viram avisos com o id do FarmaERP.
+    const D = deslocar(C, 1500);
+    await enderecoConhecido('Rua das Acacias, 7 - Centro', D);
+    const e = entrega('Rua das Acacias, 7 - Centro');
+    const id = (await erp('/deliveries', { chave, metodo: 'POST', corpo: e })).j.id;
+    await expect.poll(async () => (await linhaDaEntrega(emp.id, id))?.chamada_id ?? null, { timeout: 30_000 }).not.toBeNull();
+    const chamadaId = (await linhaDaEntrega(emp.id, id)).chamada_id;
+    const ent = await entregadorOnline(tokenSuper, deslocar(C, 40), `Wil${randomUUID().slice(0, 4)} Teste`);
+    await fazerChamada(emp.adminToken, ent, chamadaId, C, D);
+    const status = () => recebidos.filter((r) => r.corpo.includes(e.id)).map((r) => JSON.parse(r.corpo).status);
+    await expect.poll(() => [...new Set(status())].includes('delivered'), { timeout: 40_000 }).toBe(true);
+    const corpo = JSON.parse(recebidos.find((r) => r.corpo.includes(e.id))!.corpo);
+    expect(corpo).toMatchObject({ event: 'delivery.status', delivery_id: e.id });
+    expect(Number.isNaN(new Date(corpo.at).getTime())).toBe(false);
+    // Cada situação uma vez, na ordem em que o relógio viu.
+    const vistos = [...new Set(status())];
+    expect(vistos[vistos.length - 1]).toBe('delivered');
+    expect(vistos.filter((s) => s === 'delivered')).toHaveLength(1);
+    await sql(`UPDATE entregadores SET online = false WHERE id = $1`, [ent.id]);
+  } finally {
+    await new Promise((ok) => servidor.close(ok));
+  }
+});
+
+test('Site: gerar a chave do FarmaERP e ver a venda em Pedidos do ERP', async ({ page }) => {
+  test.setTimeout(90_000);
+  const { emp, C, chave } = await lojaFarmaerp();
+  await enderecoConhecido('Rua dos Ipes, 3 - Centro', deslocar(C, 900));
+  await sql(`UPDATE integracoes_farmaerp SET chamar_automatico = false WHERE empresa_id = $1`, [emp.id]);
+  const e = entrega('Rua dos Ipes, 3 - Centro');
+  const id = (await erp('/deliveries', { chave, metodo: 'POST', corpo: e })).j.id;
+  await expect.poll(async () => (await linhaDaEntrega(emp.id, id))?.preparado_em ?? null, { timeout: 30_000 }).not.toBeNull();
+
+  const erros: string[] = [];
+  page.on('pageerror', (x) => erros.push(x.message));
+  page.on('console', (m) => m.type() === 'error' && erros.push(`${m.text()} @ ${m.location().url}`));
+  await page.route('https://tile.openstreetmap.org/**', (r) => r.fulfill({ status: 200, contentType: 'image/png', body: Buffer.alloc(0) }));
+  await page.setViewportSize({ width: 1400, height: 1000 });
+  await entrar(page, emp.adminEmail, emp.adminSenha);
+  await page.getByRole('link', { name: 'Entregas' }).click();
+  await page.getByRole('tab', { name: 'Integração' }).click();
+  const bloco = page.getByTestId('farmaerp');
+  await expect(bloco).toContainText('Ligada');
+  page.once('dialog', (d) => void d.accept());
+  await bloco.getByRole('button', { name: 'Gerar outra chave' }).click();
+  await expect(page.getByTestId('chave-farmaerp')).toContainText('flw_');
+  await expect(page.getByTestId('flow-url')).toHaveText(/\/api$/);
+  const nova = (await page.getByTestId('chave-farmaerp').textContent())!.trim();
+  await page.getByRole('button', { name: 'Já copiei' }).click();
+  expect((await erp('/ping', { chave })).status).toBe(401);
+  expect((await erp('/ping', { chave: nova })).status).toBe(200);
+  await bloco.getByLabel('ID da filial no FarmaERP').fill(randomUUID());
+  await bloco.getByLabel('Endereço da API do FarmaERP').fill('https://erp.exemplo.com.br');
+  await bloco.getByRole('button', { name: 'Salvar' }).click();
+  await expect(bloco.getByText('Salvo.')).toBeVisible();
+
+  await page.getByRole('tab', { name: 'Pedidos do ERP' }).click();
+  const linha = page.getByTestId('pedido-erp').filter({ hasText: id });
+  await expect(linha).toContainText('Maria Exemplo');
+  await expect(linha).toContainText('Esperando a empresa chamar o entregador');
+  await linha.getByText(`FarmaERP · venda ${e.sale.code}`).click();
+  await expect(linha.getByTestId('venda-farmaerp')).toContainText('2 × DIPIRONA 500MG C/10 COMP');
+  await expect(linha.getByTestId('venda-farmaerp')).toContainText('pago no balcão');
+  expect(erros).toEqual([]);
+});
+
+async function entrar(page: Page, email: string, senha: string) {
+  await page.setExtraHTTPHeaders({ 'x-forwarded-for': ip() });
+  await page.goto('/');
+  await page.getByLabel('E-mail').fill(email);
+  await page.getByLabel('Senha').fill(senha);
+  await page.getByRole('button', { name: 'Entrar' }).click();
+  await expect(page.getByRole('link', { name: 'Minha conta' }).first()).toBeVisible();
+}

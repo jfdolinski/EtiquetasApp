@@ -1,0 +1,154 @@
+import { describe, expect, it } from 'vitest';
+import {
+  centavosDoDecimal,
+  decimalDosCentavos,
+  enderecoEmTexto,
+  esperaDoWebhookFarmaerp,
+  observacaoDaEntrega,
+  pedidoParaFarmaerp,
+  pedidoPendenteFarmaerp,
+  problemaNaConfigFarmaerp,
+  problemaNaEntregaFarmaerp,
+  statusDoAck,
+  statusParaFarmaerp,
+  urlDoWebhookFarmaerp,
+  vendaDaEntrega,
+  type EntregaFarmaerp,
+} from './farmaerp';
+
+const entrega = (e: Partial<EntregaFarmaerp> = {}): EntregaFarmaerp => ({
+  id: '0195f3a0-0000-7000-8000-000000000001',
+  sale: { code: '3-000042', sold_at: '2026-11-29T14:03:00-03:00', total: '57.80', items: [{ description: 'DIPIRONA 500MG C/10 COMP', quantity: '2' }] },
+  recipient: { name: 'Maria Exemplo', phone: '41999990000' },
+  address: 'Rua das Flores, 100, ap. 12 - Centro - Curitiba/PR',
+  note: 'Interfone quebrado',
+  paid: true,
+  amount_to_collect: '0.00',
+  ...e,
+});
+
+describe('decimais em texto', () => {
+  it('converte sem ponto flutuante', () => {
+    expect(centavosDoDecimal('57.80')).toBe(5780);
+    expect(centavosDoDecimal('0.1')).toBe(10);
+    expect(centavosDoDecimal('1')).toBe(100);
+    expect(centavosDoDecimal('0.07')).toBe(7);
+    expect(centavosDoDecimal('19.995')).toBe(2000);
+    expect(centavosDoDecimal('19.994')).toBe(1999);
+    expect(centavosDoDecimal('1,50')).toBeNull();
+    expect(centavosDoDecimal('-1.00')).toBeNull();
+    expect(centavosDoDecimal(12.9)).toBeNull();
+    expect(decimalDosCentavos(1290)).toBe('12.90');
+    expect(decimalDosCentavos(5)).toBe('0.05');
+    expect(decimalDosCentavos(0)).toBe('0.00');
+  });
+});
+
+describe('entrega do FarmaERP', () => {
+  it('aceita o exemplo do contrato e os campos opcionais faltando', () => {
+    expect(problemaNaEntregaFarmaerp(entrega())).toBeNull();
+    const { recipient: _r, note: _n, ...sem } = entrega();
+    expect(problemaNaEntregaFarmaerp(sem)).toBeNull();
+    expect(problemaNaEntregaFarmaerp(entrega({ recipient: { name: null, phone: null } }))).toBeNull();
+  });
+
+  it('recusa com um código curto', () => {
+    expect(problemaNaEntregaFarmaerp(null)).toBe('INVALID_BODY');
+    expect(problemaNaEntregaFarmaerp(entrega({ id: 'abc' }))).toBe('INVALID_ID');
+    expect(problemaNaEntregaFarmaerp(entrega({ address: ' ' }))).toBe('INVALID_ADDRESS');
+    expect(problemaNaEntregaFarmaerp(entrega({ sale: { ...entrega().sale, total: '57,80' } }))).toBe('INVALID_TOTAL');
+    expect(problemaNaEntregaFarmaerp(entrega({ sale: { ...entrega().sale, items: [{ description: 'X', quantity: 'dois' }] } }))).toBe('INVALID_ITEMS');
+    expect(problemaNaEntregaFarmaerp(entrega({ paid: 'sim' as never }))).toBe('INVALID_PAID');
+    expect(problemaNaEntregaFarmaerp(entrega({ amount_to_collect: undefined as never }))).toBe('INVALID_AMOUNT_TO_COLLECT');
+    for (const c of ['INVALID_BODY', 'INVALID_AMOUNT_TO_COLLECT']) expect(c).toMatch(/^[A-Z0-9_]{1,40}$/);
+  });
+
+  it('guarda a venda e monta a observação do entregador sem os itens', () => {
+    expect(vendaDaEntrega(entrega())).toMatchObject({ venda: '3-000042', totalCentavos: 5780, itens: [{ descricao: 'DIPIRONA 500MG C/10 COMP', quantidade: '2' }], pago: true, cobrarCentavos: 0 });
+    expect(observacaoDaEntrega(entrega())).toBe('Interfone quebrado');
+    expect(observacaoDaEntrega(entrega({ paid: false, amount_to_collect: '25.50', note: null }))).toBe('Cobrar na entrega: R$ 25,50');
+  });
+});
+
+describe('status para o webhook', () => {
+  const ch = (c: Partial<NonNullable<Parameters<typeof statusParaFarmaerp>[0]['chamada']>> = {}) => ({ cancelada: false, chamada: { situacao: 'ACEITA', comEntregador: true, coletada: false, devolvida: false, entregue: false, ...c } });
+  it('segue a chamada', () => {
+    expect(statusParaFarmaerp({ cancelada: false, chamada: null })).toBeNull();
+    expect(statusParaFarmaerp(ch({ situacao: 'ABERTA', comEntregador: false }))).toBeNull();
+    expect(statusParaFarmaerp(ch())).toBe('accepted');
+    expect(statusParaFarmaerp(ch({ situacao: 'NA_COLETA' }))).toBe('accepted');
+    expect(statusParaFarmaerp(ch({ situacao: 'COLETADA', coletada: true }))).toBe('out_for_delivery');
+    expect(statusParaFarmaerp(ch({ situacao: 'COLETADA', coletada: true, entregue: true }))).toBe('delivered');
+    expect(statusParaFarmaerp(ch({ situacao: 'CONCLUIDA', coletada: true, entregue: true }))).toBe('delivered');
+    expect(statusParaFarmaerp(ch({ situacao: 'COLETADA', coletada: true, devolvida: true }))).toBe('failed');
+    expect(statusParaFarmaerp(ch({ situacao: 'CONCLUIDA', coletada: true }))).toBe('failed');
+    // Chamada cancelada: a entrega volta a esperar outro entregador, nada a avisar.
+    expect(statusParaFarmaerp(ch({ situacao: 'CANCELADA' }))).toBeNull();
+    expect(statusParaFarmaerp({ cancelada: true, chamada: null })).toBe('cancelled');
+  });
+});
+
+describe('pedidos para o FarmaERP', () => {
+  it('pendente: novo sem confirmação; cancelado com orçamento criado ou sem resposta', () => {
+    expect(pedidoPendenteFarmaerp(false, { status: null, resultado: null })).toBe('new');
+    expect(pedidoPendenteFarmaerp(false, { status: 'new', resultado: 'created' })).toBeNull();
+    expect(pedidoPendenteFarmaerp(true, { status: null, resultado: null })).toBe('cancelled');
+    expect(pedidoPendenteFarmaerp(true, { status: 'new', resultado: 'created' })).toBe('cancelled');
+    expect(pedidoPendenteFarmaerp(true, { status: 'new', resultado: 'rejected' })).toBeNull();
+    expect(pedidoPendenteFarmaerp(true, { status: 'new', resultado: 'already_sold' })).toBeNull();
+    expect(pedidoPendenteFarmaerp(true, { status: 'cancelled', resultado: 'cancelled' })).toBeNull();
+    // O ack "created" chega depois de o pedido ser cancelado: volta como cancelado.
+    expect(pedidoPendenteFarmaerp(true, { status: statusDoAck('created'), resultado: 'created' })).toBe('cancelled');
+  });
+
+  it('monta o pedido no formato do contrato', () => {
+    const p = pedidoParaFarmaerp(
+      {
+        numero: 9001,
+        modalidade: 'ENTREGA',
+        endereco: { cep: '80000000', rua: 'Rua Exemplo', numero: '50', semNumero: false, complemento: '', bairro: 'Centro', cidade: 'Curitiba', uf: 'PR' },
+        observacao: 'Sem troco para 100',
+        pagamento: 'DINHEIRO',
+        trocoParaCentavos: 10000,
+        taxaCentavos: 500,
+        descontoCentavos: 0,
+        clienteNome: 'João Exemplo',
+        clienteDocumento: null,
+        clienteTelefone: '41988880000',
+        itens: [{ codigo: '123', nome: 'X', quantidade: 1, precoCentavos: 1290, codigoBarras: '7890000000001' }],
+      },
+      'new',
+    );
+    expect(p).toEqual({
+      id: '9001',
+      status: 'new',
+      fulfillment: 'delivery',
+      delivery_address: 'Rua Exemplo, 50 - Centro - Curitiba/PR',
+      prepaid: false,
+      note: 'Sem troco para 100; Pagamento: Dinheiro, troco para R$ 100,00; Taxa de entrega R$ 5,00',
+      customer: { name: 'João Exemplo', document: null, phone: '41988880000', email: null },
+      items: [{ barcode: '7890000000001', product_code: '123', quantity: '1', unit_price: '12.90' }],
+    });
+    const retirada = pedidoParaFarmaerp({ ...{ numero: 1, modalidade: 'RETIRADA', endereco: null, observacao: '', pagamento: 'PIX', trocoParaCentavos: null, taxaCentavos: 0, descontoCentavos: 0, clienteNome: 'A', clienteDocumento: '123.456.789-09', clienteTelefone: '', itens: [] } }, 'cancelled');
+    expect(retirada).toMatchObject({ fulfillment: 'pickup', customer: { document: '12345678909', phone: null } });
+    expect(retirada.delivery_address).toBeUndefined();
+    expect(enderecoEmTexto({ cep: '', rua: 'Rua A', numero: '', semNumero: true, complemento: 'fundos', bairro: '', cidade: '', uf: '' })).toBe('Rua A, s/n, fundos');
+  });
+});
+
+describe('configuração e webhook', () => {
+  it('confere o ID da filial e o endereço juntos', () => {
+    expect(problemaNaConfigFarmaerp({ filialId: null, apiUrl: null, chamarAutomatico: true })).toBeNull();
+    expect(problemaNaConfigFarmaerp({ filialId: 'abc', apiUrl: 'https://x.com', chamarAutomatico: true })).toMatch(/uuid/);
+    expect(problemaNaConfigFarmaerp({ filialId: '0195f3a0-0000-7000-8000-000000000001', apiUrl: null, chamarAutomatico: true })).toMatch(/os dois/);
+    expect(urlDoWebhookFarmaerp('https://erp.exemplo.com.br/', '0195f3a0-0000-7000-8000-000000000001')).toBe('https://erp.exemplo.com.br/integrations/flow/branches/0195f3a0-0000-7000-8000-000000000001/webhook');
+  });
+
+  it('tenta de novo por até 24 h', () => {
+    const criado = new Date('2026-11-29T12:00:00Z');
+    expect(esperaDoWebhookFarmaerp(1, criado, criado)).toBe(30_000);
+    expect(esperaDoWebhookFarmaerp(2, criado, criado)).toBe(60_000);
+    expect(esperaDoWebhookFarmaerp(50, criado, new Date(criado.getTime() + 3_600_000))).toBe(3_600_000);
+    expect(esperaDoWebhookFarmaerp(50, criado, new Date(criado.getTime() + 23.5 * 3_600_000))).toBeNull();
+  });
+});

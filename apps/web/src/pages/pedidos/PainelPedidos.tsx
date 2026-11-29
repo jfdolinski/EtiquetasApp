@@ -32,6 +32,7 @@ import {
   type SituacaoPedido,
   type TrabalhoResumo,
 } from '@etiquetas/shared';
+import { ROTULO_RESULTADO_ACK, type ResultadoAck } from '@etiquetas/shared';
 import { api } from '../../api';
 import { useAuth } from '../../auth';
 import { EntregaDoPedido } from './EntregaDoPedido';
@@ -237,6 +238,12 @@ function DetalhePedido({ id }: { id: string }) {
       {p.respostaProposta && !p.proposta && (
         <p className={`rounded-md px-3 py-2 text-sm ${p.respostaProposta.aceita ? 'bg-emerald-50 text-emerald-800' : 'bg-red-50 text-red-800'}`}>
           O cliente {p.respostaProposta.aceita ? 'aceitou' : 'recusou'} a última alteração em {formatarData(p.respostaProposta.em)}.
+        </p>
+      )}
+      {p.farmaerp && (
+        <p className="rounded-md bg-slate-50 px-3 py-2 text-sm text-slate-700" data-testid="orcamento-farmaerp">
+          FarmaERP: {ROTULO_RESULTADO_ACK[p.farmaerp.resultado as ResultadoAck] ?? p.farmaerp.resultado}
+          {p.farmaerp.orcamento ? ` · orçamento ${p.farmaerp.orcamento}` : ''} · {formatarData(p.farmaerp.em)}
         </p>
       )}
       {p.motivoCancelamento && <p className="rounded-md bg-red-50 px-3 py-2 text-sm text-red-800">Motivo do cancelamento: {p.motivoCancelamento}</p>}

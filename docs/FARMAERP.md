@@ -1,0 +1,138 @@
+# Integração com o FarmaERP
+
+O FarmaERP é um ERP de farmácia. Ele define o contrato (versão 1, `docs/flow-api.md` no repositório
+do FarmaERP) e o Flow implementa as rotas abaixo.
+
+Cada **filial** do FarmaERP é uma **empresa** no Flow, porque o Flow não tem filiais dentro de uma
+empresa. A ligação faz duas coisas:
+
+- **Entregas:** as vendas do balcão marcadas como entrega sobem para o Flow e seguem para o entregador.
+- **Pedidos:** os pedidos feitos no Flow descem para o caixa da filial como orçamento.
+
+## Como ligar uma filial
+
+1. No Flow, entre na empresa da filial e abra **Entregas › Integração › FarmaERP**. É preciso ter a
+   permissão de configurar as entregas.
+2. Clique em **Gerar a chave**. A chave aparece uma vez só, com o botão de copiar, junto com o
+   endereço do Flow. **Gerar outra chave** corta a anterior na hora, e **Desligar** apaga a chave.
+3. Na retaguarda do FarmaERP, cadastre os dois:
+   - a chave, na filial;
+   - o endereço do Flow, na variável `FLOW_URL`: a API do Flow sem barra no fim, por exemplo
+     `https://flow.exemplo.com.br/api`.
+
+   O FarmaERP confere a chave chamando `GET /erp/v1/ping`.
+4. Para os avisos (webhook), preencha no mesmo bloco o **ID da filial no FarmaERP** (um uuid) e o
+   **Endereço da API do FarmaERP**. Sem os dois, a filial funciona, mas não recebe avisos.
+5. **Chamar o entregador sozinho** vem ligado. Com ele, cada venda que chega abre a chamada pelas
+   regras do Direcionamento. Desligado, a venda espera em **Pedidos do ERP** para a empresa chamar.
+
+## A chave
+
+- **Formato:** `flw_` seguido de 32 bytes aleatórios em base64url.
+- **Como fica guardada:** o Flow guarda o SHA-256 da chave para achar a filial e a mesma chave cifrada com AES-256-GCM (`CHAVE_CRIPTOGRAFIA`). A chave cifrada existe porque ela assina o webhook. É a única chave do Flow guardada de forma reversível: as outras ficam só em hash.
+- **Separada das outras:** ela não tem relação com as chaves da API do Flow Entregas (`docs/API-ENTREGAS.md`). Cada uma só funciona nas próprias rotas.
+- **Nunca aparece em log:** o registro das chamadas não guarda a chave.
+
+## Rotas (`{FLOW_URL}/erp/v1/...`)
+
+Todas exigem `Authorization: Bearer flw_...` e valem só para a filial da chave.
+
+Todo erro sai como `{ "code": "TEXTO_CURTO" }`, sem dado pessoal:
+
+| Situação | Resposta |
+| --- | --- |
+| Chave ausente, inválida ou trocada | 401 `BAD_KEY` |
+| Empresa desativada ou bloqueada | 403 `STORE_INACTIVE` |
+| Mais de 120 chamadas por minuto na mesma chave | 429 `RATE_LIMITED` |
+| Corpo inválido | 422, com o código do campo: `INVALID_ADDRESS`, `INVALID_ID`, `INVALID_RESULT`… |
+| Não encontrado, ou de outra filial | 404 `NOT_FOUND` |
+
+Nada redireciona. Cada chamada fica registrada em `chamadas_farmaerp` por 30 dias: método, rota,
+status, empresa e horário. O bloco do FarmaERP na tela mostra as últimas.
+
+| Rota | O que faz |
+| --- | --- |
+| `GET /ping` | `200 { "store": "<nome da empresa>" }` |
+| `POST /deliveries` | Cria a entrega da venda e responde `201 { "id": "FE-12" }`. O mesmo `id` do FarmaERP devolve `200` com a entrega que já existe. |
+| `POST /deliveries/{id do Flow}/cancel` | `200`, inclusive para entrega que já estava cancelada. Entrega já feita: `409 ALREADY_DELIVERED`. |
+| `GET /orders?status=pending` | `{ "orders": [...] }`: até 100 pedidos, dos mais antigos para os mais novos. |
+| `POST /orders/{id}/ack` | Corpo `{ "quote_code": "F000123", "result": "created" }`. Responde `200 {}`; o ack repetido também. |
+
+### Entregas
+
+**Número no Flow.** A venda vira uma linha em **Pedidos do ERP** com o número `FE-n`. A numeração é
+por filial: a FE-1 de uma filial não tem nada a ver com a FE-1 de outra.
+
+**Endereço e chamada.**
+- O endereço é procurado no mapa em segundo plano, fora da requisição, que tem 15 segundos.
+- Se o mapa acha o endereço e a chamada automática está ligada, a chamada abre sozinha.
+- Se o mapa não acha, a venda espera a empresa marcar o ponto. Ela não é recusada, porque já foi paga no balcão.
+- Daí em diante segue o caminho de qualquer pedido do ERP: Juntar pedidos, Roteirizar, entregador e rastro.
+
+**O que cada um vê.**
+- O entregador vê o recado (`note`) e, quando a venda não foi paga, o valor a cobrar.
+- Os itens da venda (nomes de remédios) aparecem só para a empresa, em Pedidos do ERP. Não vão para a chamada, para o entregador nem para o rastreio.
+
+**Cancelamento.**
+- Venda sem chamada: a entrega é só marcada como cancelada.
+- Chamada só desta venda: é cancelada como no site. Já com entregador, a empresa paga a taxa de cancelamento da tabela.
+- Venda que é uma parada de uma chamada com outros pedidos: a chamada recebe a anotação "combine com o entregador".
+- Para a empresa, **Ignorar** a entrega na tela também conta como cancelamento: o FarmaERP é avisado e ela não volta para a lista.
+
+### Pedidos
+
+Descem os pedidos da loja (link do cliente e vendas do vendedor pelo aplicativo) criados depois de
+gerar a primeira chave. O `id` é o número do pedido no Flow. Os campos seguem o contrato:
+
+- **Itens:** o código de barras e o código do produto.
+- **`prepaid`:** sempre `false`, porque o Flow não recebe pagamento online.
+- **Taxa de entrega, desconto e forma de pagamento:** não têm campo no contrato e vão escritos no `note`.
+
+**Pendente** é:
+- o pedido novo ainda sem ack;
+- o pedido cancelado no Flow sem ack do cancelamento, quando o FarmaERP criou o orçamento ou nunca respondeu.
+
+O ack `cancelled` confirma o cancelamento; os outros resultados confirmam o pedido novo. Se o ack
+`created` chega depois de o pedido ser cancelado, ele volta como `cancelled`. O orçamento e o
+resultado aparecem no detalhe do pedido. Uma mudança nos itens depois do ack não tem como ser
+avisada, porque o contrato não tem esse status.
+
+## Webhook
+
+O endereço é `POST {Endereço da API do FarmaERP}/integrations/flow/branches/{ID da filial}/webhook`.
+A assinatura vai em dois cabeçalhos:
+
+- `X-Flow-Timestamp`: segundos Unix;
+- `X-Flow-Signature: sha256=<hex>`: o HMAC-SHA256 de `"{timestamp}.{corpo cru}"` com a chave da filial.
+
+Os dois são calculados na hora de cada tentativa, sobre o corpo exato que vai na rede.
+
+**Eventos:**
+
+- **`delivery.status`:** o `delivery_id` é o `id` que o FarmaERP mandou, e o `at` vem em ISO 8601. O `status` segue a entrega:
+
+  | Status | Quando |
+  | --- | --- |
+  | `accepted` | Um entregador aceitou. |
+  | `out_for_delivery` | O entregador coletou. |
+  | `delivered` | Esta entrega foi feita, inclusive como parada de uma chamada com vários pedidos. |
+  | `failed` | Houve devolução à loja. |
+  | `cancelled` | O FarmaERP cancelou, ou a empresa ignorou a entrega. |
+
+  Se o entregador desiste, ou a empresa cancela a chamada e a venda volta a esperar outro entregador, nada é avisado. Cada status vai uma vez.
+
+- **`order.created`:** um aviso para cada pedido novo da filial. O FarmaERP busca o pedido pela rota de pedidos.
+
+**Como os avisos saem:**
+- **Fila:** um relógio de 5 s percebe as mudanças e põe os avisos na fila `envios_farmaerp`.
+- **Novas tentativas:** sem 2xx, o aviso é mandado de novo depois de 30 s, 1, 2, 5, 15 e 30 minutos, e depois de hora em hora, por até 24 h. Assim, o 404 de quando a rota do FarmaERP ainda não existe não trava nada.
+- **Ordem:** cada filial manda até 3 avisos por volta do relógio, e as filiais em paralelo. Uma filial fora do ar não segura as outras.
+- **Segurança:** o endereço do FarmaERP precisa ser HTTPS público, e o nome não pode resolver para um IP de rede interna. O Flow não segue redirecionamento e espera até 10 s por resposta.
+- **Faxina:** a fila e o registro das chamadas são apagados em 30 dias.
+
+## Testes
+
+- **Regras:** `packages/shared/src/farmaerp.test.ts`.
+- **Assinatura:** `apps/api/src/farmaerp/assinatura.spec.ts` confere com um vetor fixo, calculado com `openssl dgst -sha256 -hmac`.
+- **De ponta a ponta:** `apps/e2e/testes/farmaerp.spec.ts`. Cobre chave errada, loja inativa, outra filial, entrega repetida, cancelamento de entrega já feita, limite por minuto, ack repetido, pedido cancelado depois do ack e o webhook recebido por um servidor local que primeiro responde 404.
+- Nenhum teste chama o FarmaERP de verdade, e os endereços vêm do cache de endereços, sem o Nominatim.

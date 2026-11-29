@@ -431,6 +431,7 @@ export class ChamadasService implements OnApplicationBootstrap, OnModuleDestroy 
   private async conferirPedidoErp(empresaId: string, id: string) {
     const p = await this.prisma.pedidoErpEntrega.findFirst({ where: { id, empresaId } });
     if (!p) throw new NotFoundException('Pedido do ERP não encontrado.');
+    if (p.canceladoEm) throw new ConflictException(`A entrega ${p.codigo} foi cancelada.`);
     if (p.situacao === 'CHAMADA' && p.chamadaId) {
       const c = await this.prisma.chamadaEntrega.findUnique({ where: { id: p.chamadaId }, select: { numero: true, situacao: true } });
       if (c && c.situacao !== 'CANCELADA') throw new ConflictException(`Este pedido do ERP já tem a chamada nº ${c.numero}.`);

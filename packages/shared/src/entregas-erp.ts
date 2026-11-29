@@ -104,6 +104,8 @@ export function problemaNasColunasErp(m: MapaColunasErp): string | null {
 
 export interface PedidoErp {
   codigo: string;
+  /** Entrega mandada pelo FarmaERP (venda do balcão); só a empresa vê os itens. */
+  farmaerp?: import('./farmaerp').VendaFarmaerp;
   tipo: TipoChamada;
   cliente: string;
   telefone: string;
@@ -197,6 +199,10 @@ export interface PedidoErpResumo {
   mensagem: string | null;
   chamada: { id: string; numero: number; situacao: SituacaoChamada } | null;
   criadoEm: string;
+  /** CONSULTA ou FARMAERP. */
+  origem?: 'CONSULTA' | 'FARMAERP';
+  /** FarmaERP: a venda (itens só para a empresa) e se foi cancelada lá. */
+  farmaerp?: import('./farmaerp').VendaFarmaerp & { cancelada: boolean };
 }
 
 /** Para abrir a chamada à mão: o lado do cliente sem ponto vem com lat e lon 0; sem base da empresa, nulo. */

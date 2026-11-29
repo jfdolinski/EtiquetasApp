@@ -188,6 +188,8 @@ export interface PedidoCompleto extends PedidoResumo {
   /** A última resposta do cliente a uma proposta. */
   respostaProposta: { aceita: boolean; em: string } | null;
   motivoCancelamento: string | null;
+  /** FarmaERP: o orçamento criado no caixa e o resultado da confirmação. */
+  farmaerp: { orcamento: string | null; resultado: string; em: string } | null;
   historico: EventoPedido[];
   /** As faixas de agora, para propor outro horário. */
   faixas: FaixaAgendamento[];

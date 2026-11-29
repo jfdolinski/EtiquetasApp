@@ -11,6 +11,7 @@ import {
   pedidosDasLinhas,
   problemaNaConfigPedidosErp,
   problemaNasColunasErp,
+  rotuloDaVenda,
   type CampoDinamico,
   type ConfigPedidosErp,
   type MapaColunasErp,
@@ -124,6 +125,8 @@ export class PedidosErpService implements OnApplicationBootstrap, OnModuleDestro
           mensagem: l.mensagem,
           chamada: ch ? { id: ch.id, numero: ch.numero, situacao: ch.situacao as SituacaoChamada } : null,
           criadoEm: l.criadoEm.toISOString(),
+          origem: l.origem as 'CONSULTA' | 'FARMAERP',
+          ...(d.farmaerp ? { farmaerp: { ...d.farmaerp, cancelada: !!l.canceladoEm } } : {}),
         };
       }),
     };
@@ -163,7 +166,12 @@ export class PedidosErpService implements OnApplicationBootstrap, OnModuleDestro
   }
 
   async ignorar(empresaId: string, id: string, ignorar: boolean, usuarioId: string): Promise<PainelPedidosErp> {
-    const { count } = await this.prisma.pedidoErpEntrega.updateMany({ where: { id, empresaId, situacao: ignorar ? 'PENDENTE' : 'IGNORADO' }, data: { situacao: ignorar ? 'IGNORADO' : 'PENDENTE', mensagem: ignorar ? 'Ignorado pela empresa.' : null } });
+    // Entrega do FarmaERP ignorada vira cancelada (o FarmaERP é avisado) e não volta mais.
+    const { count } = await this.prisma.pedidoErpEntrega.updateMany({
+      where: { id, empresaId, situacao: ignorar ? 'PENDENTE' : 'IGNORADO', ...(ignorar ? {} : { canceladoEm: null }) },
+      data: { situacao: ignorar ? 'IGNORADO' : 'PENDENTE', mensagem: ignorar ? 'Ignorado pela empresa.' : null },
+    });
+    if (count && ignorar) await this.prisma.pedidoErpEntrega.updateMany({ where: { id, empresaId, origem: 'FARMAERP' }, data: { canceladoEm: new Date(), mensagem: 'Ignorada pela empresa: o FarmaERP foi avisado do cancelamento.' } });
     if (!count) throw new ConflictException(ignorar ? 'Só dá para ignorar pedido esperando a empresa.' : 'O pedido não está ignorado.');
     await this.auditoria.registrar({ empresaId, usuarioId, acao: ignorar ? 'entrega.pedidos_erp.ignorar' : 'entrega.pedidos_erp.voltar', entidade: 'PedidoErpEntrega', entidadeId: id });
     return this.painel(empresaId);
@@ -179,10 +187,10 @@ export class PedidosErpService implements OnApplicationBootstrap, OnModuleDestro
     const cliente: ParadaChamada = { lat: ponto?.lat ?? 0, lon: ponto?.lon ?? 0, endereco: d.endereco, contato: d.cliente, telefone: d.telefone, instrucoes: d.observacao };
     const empresa: ParadaChamada | null = base ? { lat: base.lat, lon: base.lon, endereco: base.endereco || 'Empresa', contato: '', telefone: '', instrucoes: '' } : null;
     const entrega = d.tipo === 'ENTREGA';
-    return { codigo: d.codigo, tipo: d.tipo, origem: entrega ? empresa : cliente, destino: entrega ? cliente : empresa, serieEsperada: d.serie, observacao: `Pedido ${d.codigo} do ERP`, pedidoErpId: l.id };
+    return { codigo: d.codigo, tipo: d.tipo, origem: entrega ? empresa : cliente, destino: entrega ? cliente : empresa, serieEsperada: d.serie, observacao: d.farmaerp ? rotuloDaVenda(d.farmaerp.venda) : `Pedido ${d.codigo} do ERP`, pedidoErpId: l.id };
   }
 
-  private async geocodificar(endereco: string) {
+  async geocodificar(endereco: string) {
     if (endereco.trim().length < 5) return null;
     const achados = await this.mapas.geocodificar(endereco).catch(() => []);
     return achados[0] ? { lat: achados[0].lat, lon: achados[0].lon } : null;
@@ -237,7 +245,7 @@ export class PedidosErpService implements OnApplicationBootstrap, OnModuleDestro
         for (const p of agora) await this.novo(empresaId, p, c.chamarAutomatico, c.responsavelId);
       }
       // Faxina: só esquece pedido velho que a consulta não traz mais (senão ele voltaria como novo).
-      await this.prisma.pedidoErpEntrega.deleteMany({ where: { empresaId, criadoEm: { lt: new Date(Date.now() - DIAS_PEDIDOS_ERP * DIA_MS) }, codigo: { notIn: codigos } } });
+      await this.prisma.pedidoErpEntrega.deleteMany({ where: { empresaId, origem: 'CONSULTA', criadoEm: { lt: new Date(Date.now() - DIAS_PEDIDOS_ERP * DIA_MS) }, codigo: { notIn: codigos } } });
       await this.prisma.configuracaoPedidosErp.update({ where: { empresaId }, data: { lidoEm: new Date(), erro: null, primeiraLeitura: false, colunas: mapa as never } });
     } catch (e) {
       await this.prisma.configuracaoPedidosErp.updateMany({ where: { empresaId }, data: { erro: (e as Error).message.slice(0, 500) } }).catch(() => undefined);
@@ -254,6 +262,13 @@ export class PedidosErpService implements OnApplicationBootstrap, OnModuleDestro
       throw e;
     }
     if (!chamar) return;
+    await this.chamarLinha(empresaId, linha.id, p.codigo, autorId);
+  }
+
+  /** Abre a chamada de um pedido PENDENTE (da consulta ou do FarmaERP); sem base ou sem ponto, só anota. */
+  async chamarLinha(empresaId: string, linhaId: string, codigo: string, autorId: string | null): Promise<void> {
+    const linha = { id: linhaId };
+    const p = { codigo };
     const anotar = (mensagem: string) => this.prisma.pedidoErpEntrega.updateMany({ where: { id: linha.id, situacao: 'PENDENTE' }, data: { mensagem: mensagem.slice(0, 300) } });
     try {
       const r = await this.rascunho(empresaId, linha.id);

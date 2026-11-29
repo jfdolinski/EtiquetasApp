@@ -86,6 +86,7 @@ model Empresa {
   notasFiscais           NotaFiscal[]            @relation("NotasDoEmissor")
   notasRecebidas         NotaFiscal[]            @relation("NotasRecebidas")
   chamadosSuporte        ChamadoSuporte[]
+  integracaoFarmaerp     IntegracaoFarmaerp?
 
   @@map("empresas")
 }
@@ -1261,6 +1262,13 @@ model Pedido {
   /// LOJA (link do cliente) ou VENDEDOR (lançado no aplicativo por `vendedor`).
   origem             String           @default("LOJA")
   vendedorId         String?          @map("vendedor_id") @db.Uuid
+  /// FarmaERP: orçamento criado no caixa, o resultado e a situação confirmada (new ou cancelled).
+  erpOrcamento       String?          @map("erp_orcamento")
+  erpResultado       String?          @map("erp_resultado")
+  erpAckStatus       String?          @map("erp_ack_status")
+  erpAckEm           DateTime?        @map("erp_ack_em")
+  /// Quando o aviso order.created entrou na fila (uma vez).
+  erpAvisadoEm       DateTime?        @map("erp_avisado_em")
   criadoEm           DateTime         @default(now()) @map("criado_em")
   atualizadoEm       DateTime         @updatedAt @map("atualizado_em")
 
@@ -1811,21 +1819,33 @@ model ConfiguracaoPedidosErp {
 
 /// Pedido lido do ERP: um por número, por empresa (nunca duas chamadas para o mesmo pedido).
 model PedidoErpEntrega {
-  id           String   @id @default(uuid()) @db.Uuid
-  empresaId    String   @map("empresa_id") @db.Uuid
-  codigo       String
+  id            String    @id @default(uuid()) @db.Uuid
+  empresaId     String    @map("empresa_id") @db.Uuid
+  codigo        String
   /// PedidoErp (shared) como veio na primeira leitura.
-  dados        Json
+  dados         Json
   /// CHAMADA, PENDENTE ou IGNORADO.
-  situacao     String
-  mensagem     String?
-  chamadaId    String?  @map("chamada_id") @db.Uuid
-  criadoEm     DateTime @default(now()) @map("criado_em")
-  atualizadoEm DateTime @updatedAt @map("atualizado_em")
+  situacao      String
+  mensagem      String?
+  chamadaId     String?   @map("chamada_id") @db.Uuid
+  /// CONSULTA (lida pela consulta do ERP) ou FARMAERP (mandada pela API /erp/v1).
+  origem        String    @default("CONSULTA")
+  /// FarmaERP: o id (uuid) da entrega lá; a mesma entrega nunca entra duas vezes.
+  externoId     String?   @map("externo_id")
+  /// FarmaERP: endereço procurado no mapa e chamada automática feitos (ou tentados) em segundo plano.
+  preparadoEm   DateTime? @map("preparado_em")
+  /// FarmaERP: a venda foi cancelada lá.
+  canceladoEm   DateTime? @map("cancelado_em")
+  /// FarmaERP: último status mandado pelo webhook (delivery.status).
+  webhookEstado String?   @map("webhook_estado")
+  criadoEm      DateTime  @default(now()) @map("criado_em")
+  atualizadoEm  DateTime  @updatedAt @map("atualizado_em")
 
   empresa Empresa @relation(fields: [empresaId], references: [id], onDelete: Cascade)
 
   @@unique([empresaId, codigo])
+  @@unique([empresaId, externoId])
+  @@index([origem, preparadoEm])
   @@index([empresaId, criadoEm])
   @@map("pedidos_erp_entrega")
 }
@@ -2172,4 +2192,64 @@ model NotaFiscal {
   @@index([tomadorEmpresaId, criadoEm])
   @@index([situacao, proximaTentativaEm])
   @@map("notas_fiscais")
+}
+
+/// Integração com o FarmaERP (docs/FARMAERP.md): uma por empresa (a filial de lá).
+model IntegracaoFarmaerp {
+  id               String    @id @default(uuid()) @db.Uuid
+  empresaId        String    @unique @map("empresa_id") @db.Uuid
+  /// SHA-256 da chave, para achar a empresa.
+  chaveHash        String?   @unique @map("chave_hash")
+  /// A mesma chave cifrada (cifrar): exceção à regra "só hash", porque ela assina o webhook.
+  chaveCifrada     String?   @map("chave_cifrada")
+  prefixo          String?
+  chaveEm          DateTime? @map("chave_em")
+  filialId         String?   @map("filial_id")
+  apiUrl           String?   @map("api_url")
+  chamarAutomatico Boolean   @default(true) @map("chamar_automatico")
+  /// Pedidos criados a partir daqui descem para o FarmaERP.
+  pedidosDesde     DateTime? @map("pedidos_desde")
+  proximoNumero    Int       @default(1) @map("proximo_numero")
+  criadoEm         DateTime  @default(now()) @map("criado_em")
+  atualizadoEm     DateTime  @updatedAt @map("atualizado_em")
+
+  empresa Empresa         @relation(fields: [empresaId], references: [id], onDelete: Cascade)
+  envios  EnvioFarmaerp[]
+
+  @@map("integracoes_farmaerp")
+}
+
+/// Registro de cada chamada do FarmaERP à API /erp/v1 (sem corpo nem chave).
+model ChamadaFarmaerp {
+  id        String   @id @default(uuid()) @db.Uuid
+  empresaId String?  @map("empresa_id") @db.Uuid
+  metodo    String
+  rota      String
+  status    Int
+  criadoEm  DateTime @default(now()) @map("criado_em")
+
+  @@index([empresaId, criadoEm])
+  @@index([criadoEm])
+  @@map("chamadas_farmaerp")
+}
+
+/// Fila do webhook para o FarmaERP: o corpo cru fica guardado e a assinatura sai na hora do envio.
+model EnvioFarmaerp {
+  id           String    @id @default(uuid()) @db.Uuid
+  integracaoId String    @map("integracao_id") @db.Uuid
+  evento       String
+  corpo        String
+  tentativas   Int       @default(0)
+  proximaEm    DateTime  @default(now()) @map("proxima_em")
+  enviadoEm    DateTime? @map("enviado_em")
+  falhouEm     DateTime? @map("falhou_em")
+  ultimoStatus Int?      @map("ultimo_status")
+  ultimoErro   String?   @map("ultimo_erro")
+  criadoEm     DateTime  @default(now()) @map("criado_em")
+
+  integracao IntegracaoFarmaerp @relation(fields: [integracaoId], references: [id], onDelete: Cascade)
+
+  @@index([enviadoEm, falhouEm, proximaEm])
+  @@index([integracaoId, criadoEm])
+  @@map("envios_farmaerp")
 }

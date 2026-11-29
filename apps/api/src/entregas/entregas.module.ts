@@ -23,6 +23,6 @@ import { SuporteAdminController, SuporteEmpresaController, SuporteEntregadorCont
   imports: [ConsultasModule],
   controllers: [MetasEmpresaController, MetasEntregadorController, IntegracaoEmpresaController, IntegracaoApiController, SuporteEmpresaController, SuporteEntregadorController, SuporteAdminController, RoteirizarController, EscalaEmpresaController, EscalaEntregadorController, EscalaAdminController, BalcaoEmpresaController, BalcaoEntregadorController, JuntosController, PedidosErpController, EntregadorPublicoController, EntregadorAppController, EntregadoresAdminController, EntregasEmpresaController, ChamadasEmpresaController, ChamadasEntregadorController, DirecionamentoController, FechamentoController, FechamentoEntregadorController, ExtratoPdfController, RastreioController],
   providers: [MetasService, IntegracaoService, ChaveApiGuard, SuporteService, EscalaService, BalcaoService, JuntosService, PedidosErpService, MapasService, CreditosService, EntregadoresService, EntregadorGuard, EntregadoresAdminService, EntregasEmpresaService, ChamadasService, DirecionamentoService, FechamentoService, RastreioService],
-  exports: [ChamadasService, RastreioService],
+  exports: [ChamadasService, RastreioService, PedidosErpService],
 })
 export class EntregasModule {}

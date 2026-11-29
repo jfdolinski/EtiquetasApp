@@ -7,6 +7,7 @@ import {
   metrosEstimados,
   problemaNaRoteirizacao,
   roteirizar,
+  rotuloDaVenda,
   type PedidoDoRoteiro,
   type ResultadoRoteiro,
   type RoteiroProposto,
@@ -78,7 +79,7 @@ export class JuntosService {
         take: 100,
         select: { id: true, numero: true, situacao: true, modalidade: true, endereco: true, clienteNome: true },
       }),
-      this.prisma.pedidoErpEntrega.findMany({ where: { empresaId, situacao: 'PENDENTE' }, orderBy: { criadoEm: 'asc' }, take: 100 }),
+      this.prisma.pedidoErpEntrega.findMany({ where: { empresaId, situacao: 'PENDENTE', canceladoEm: null }, orderBy: { criadoEm: 'asc' }, take: 100 }),
     ]);
     const emParadas = new Set(
       (await this.prisma.paradaExtraChamada.findMany({ where: { pedidoId: { in: flow.map((p) => p.id) }, chamada: { empresaId, situacao: ativas } }, select: { pedidoId: true } })).map((p) => p.pedidoId),
@@ -92,7 +93,7 @@ export class JuntosService {
     const doErp = erp
       .map((l) => ({ l, d: l.dados as unknown as PedidoErp }))
       .filter(({ d }) => d.tipo === 'ENTREGA')
-      .map(({ l, d }): PedidoParaJuntar => ({ origem: 'ERP', id: l.id, rotulo: `Pedido ${d.codigo} do ERP`, cliente: d.cliente, endereco: d.endereco, temPonto: !!d.ponto }));
+      .map(({ l, d }): PedidoParaJuntar => ({ origem: 'ERP', id: l.id, rotulo: d.farmaerp ? rotuloDaVenda(d.farmaerp.venda) : `Pedido ${d.codigo} do ERP`, cliente: d.cliente, endereco: d.endereco, temPonto: !!d.ponto }));
     return [...doFlow, ...doErp];
   }
 
@@ -113,7 +114,7 @@ export class JuntosService {
     for (const id of pedidoErpIds) {
       const r = await this.pedidosErp.rascunho(empresaId, id);
       if (r.tipo !== 'ENTREGA' || !r.destino) throw new BadRequestException(`O pedido ${r.codigo} do ERP não é de entrega.`);
-      itens.push({ ...r.destino, pedidoId: null, pedidoErpId: id, rotulo: `Pedido ${r.codigo} do ERP`, cliente: r.destino.contato });
+      itens.push({ ...r.destino, pedidoId: null, pedidoErpId: id, rotulo: r.observacao.startsWith('FarmaERP') ? r.observacao : `Pedido ${r.codigo} do ERP`, cliente: r.destino.contato });
     }
     return itens;
   }

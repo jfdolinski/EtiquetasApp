@@ -3,6 +3,7 @@ import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import { problemaNoWebhook, type ChaveApiCriada, type ChaveApiResumo, type EnvioWebhookResumo } from '@etiquetas/shared';
 import { api } from '../../api';
 import { Alerta, Botao, Campo, formatarData, Modal, Selo, Tabela } from '../../components/ui';
+import { FarmaErp } from './FarmaErp';
 
 const endereco = () => `${window.location.origin}/api/integracao/entregas/v1`;
 
@@ -22,6 +23,8 @@ export function Integracao() {
 
   return (
     <div className="space-y-6">
+      <FarmaErp />
+      <h2 className="text-base font-semibold">API do Flow Entregas</h2>
       <div className="max-w-3xl space-y-2 text-sm text-slate-600">
         <p>
           Ligue o sistema da sua empresa (loja virtual, ERP, aplicativo próprio) ao Flow Entregas: com uma chave, ele abre chamadas, acompanha a situação e cancela. Informe também um endereço para receber um aviso a cada mudança da chamada (aceita, coletada, entregue, cancelada…).

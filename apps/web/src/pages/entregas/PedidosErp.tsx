@@ -17,6 +17,7 @@ import {
   type RascunhoPedidoErp,
   type SituacaoPedidoErp,
 } from '@etiquetas/shared';
+import { formatarCentavos, rotuloDaVenda } from '@etiquetas/shared';
 import { api } from '../../api';
 import { useAuth } from '../../auth';
 import { Alerta, Botao, Campo, formatarData, Selecao, Selo, Tabela } from '../../components/ui';
@@ -71,10 +72,26 @@ export function PedidosErp({ config, mapa, abrirChamada }: { config: ConfigEntre
           {(ler.error ?? acao.error ?? abrir.error) && <Alerta>{(ler.error ?? acao.error ?? abrir.error)!.message}</Alerta>}
           <Tabela colunas={['Pedido', 'Serviço', 'Cliente', 'Endereço', 'Situação', 'Lido em', '']} vazio={p.pedidos.length === 0}>
             {p.pedidos.map((x) => {
-              const podeChamar = gerencia && (x.situacao === 'PENDENTE' || (x.situacao === 'CHAMADA' && x.chamada?.situacao === 'CANCELADA'));
+              const podeChamar = gerencia && !x.farmaerp?.cancelada && (x.situacao === 'PENDENTE' || (x.situacao === 'CHAMADA' && x.chamada?.situacao === 'CANCELADA'));
               return (
                 <tr key={x.id} data-testid="pedido-erp">
-                  <td className="whitespace-nowrap px-4 py-2.5 font-medium">{x.codigo}</td>
+                  <td className="px-4 py-2.5 font-medium">
+                    {x.codigo}
+                    {x.farmaerp && (
+                      <details className="text-xs font-normal text-slate-600" data-testid="venda-farmaerp">
+                        <summary className="cursor-pointer">{rotuloDaVenda(x.farmaerp.venda)}</summary>
+                        <ul className="mt-1 list-disc pl-4">
+                          {x.farmaerp.itens.map((i, k) => (
+                            <li key={k}>
+                              {i.quantidade} × {i.descricao}
+                            </li>
+                          ))}
+                        </ul>
+                        <div>Total {formatarCentavos(x.farmaerp.totalCentavos)}{x.farmaerp.pago ? ', pago no balcão' : `, cobrar ${formatarCentavos(x.farmaerp.cobrarCentavos)}`}</div>
+                      </details>
+                    )}
+                    {x.farmaerp?.cancelada && <Selo cor="cinza">Venda cancelada</Selo>}
+                  </td>
                   <td className="whitespace-nowrap px-4 py-2.5">{ROTULO_TIPO_CHAMADA[x.tipo]}</td>
                   <td className="px-4 py-2.5">{x.cliente || '—'}</td>
                   <td className="px-4 py-2.5 text-slate-600">{x.endereco || (x.ponto ? 'Só o ponto' : '—')}</td>
@@ -99,7 +116,7 @@ export function PedidosErp({ config, mapa, abrirChamada }: { config: ConfigEntre
                         Ignorar
                       </button>
                     )}
-                    {gerencia && x.situacao === 'IGNORADO' && (
+                    {gerencia && x.situacao === 'IGNORADO' && !x.farmaerp?.cancelada && (
                       <button type="button" className="text-sm text-slate-500 underline" onClick={() => acao.mutate({ id: x.id, caminho: 'voltar' })}>
                         Voltar para a lista
                       </button>

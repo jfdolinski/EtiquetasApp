@@ -14,6 +14,7 @@ import { EmailModule } from './email/email.service';
 import { EmpresasModule } from './empresas/empresas.module';
 import { ErpsModule } from './erps/erps.module';
 import { EntregasModule } from './entregas/entregas.module';
+import { FarmaerpModule } from './farmaerp/farmaerp.module';
 import { BannersModule } from './banners/banners.module';
 import { HealthController } from './health.controller';
 import { ImpressaoModule } from './impressao/impressao.module';
@@ -59,6 +60,7 @@ import { UsuariosModule } from './usuarios/usuarios.module';
     PostsModule,
     TelasModule,
     EntregasModule,
+    FarmaerpModule,
   ],
   controllers: [HealthController],
   providers: [

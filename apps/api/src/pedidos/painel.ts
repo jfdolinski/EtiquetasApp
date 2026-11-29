@@ -115,6 +115,9 @@ const SELECAO = {
   propostaEm: true,
   respostaProposta: true,
   motivoCancelamento: true,
+  erpOrcamento: true,
+  erpResultado: true,
+  erpAckEm: true,
   historico: true,
   aceitoPorId: true,
   aceitoPor: { select: { nome: true, codigoErp: true } },
@@ -235,6 +238,7 @@ export class PainelPedidosService {
       proposta: proposta ? { ...proposta, versao: p.propostaEm!.toISOString(), diferencas: diferencasDaPropostaPedido(estado, proposta), totais: totaisDaProposta(estado, proposta) } : null,
       respostaProposta: (p.respostaProposta as { aceita: boolean; em: string } | null) ?? null,
       motivoCancelamento: p.motivoCancelamento,
+      farmaerp: p.erpResultado && p.erpAckEm ? { orcamento: p.erpOrcamento, resultado: p.erpResultado, em: p.erpAckEm.toISOString() } : null,
       historico: (p.historico as unknown as EventoPedido[]) ?? [],
       faixas: situacaoFinal(p.situacao as SituacaoPedido) ? [] : await this.faixas(empresaId),
     };
