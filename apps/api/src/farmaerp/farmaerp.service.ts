@@ -68,6 +68,7 @@ export class FarmaerpService implements OnApplicationBootstrap, OnModuleDestroy 
   private readonly log = new Logger('FarmaERP');
   private relogio?: NodeJS.Timeout;
   private rodando = false;
+  private enviando = false;
   private ultimaFaxina = 0;
 
   constructor(
@@ -110,8 +111,7 @@ export class FarmaerpService implements OnApplicationBootstrap, OnModuleDestroy 
   async gerarChave(empresaId: string, autorId: string): Promise<{ chave: string; painel: PainelFarmaerp }> {
     const chave = `${PREFIXO_CHAVE_FARMAERP}${randomBytes(32).toString('base64url')}`;
     const dados = { chaveHash: hashDoToken(chave), chaveCifrada: cifrar(chave, config().chaveCriptografia), prefixo: chave.slice(0, PREFIXO_CHAVE_FARMAERP.length + 6), chaveEm: new Date() };
-    const antes = await this.prisma.integracaoFarmaerp.findUnique({ where: { empresaId }, select: { pedidosDesde: true } });
-    await this.prisma.integracaoFarmaerp.upsert({ where: { empresaId }, create: { empresaId, ...dados, pedidosDesde: new Date() }, update: { ...dados, ...(antes?.pedidosDesde ? {} : { pedidosDesde: new Date() }) } });
+    await this.prisma.integracaoFarmaerp.upsert({ where: { empresaId }, create: { empresaId, ...dados }, update: dados });
     await this.auditoria.registrar({ empresaId, usuarioId: autorId, acao: 'farmaerp.chave.gerar', entidade: 'IntegracaoFarmaerp' });
     return { chave, painel: await this.painel(empresaId) };
   }
@@ -186,12 +186,13 @@ export class FarmaerpService implements OnApplicationBootstrap, OnModuleDestroy 
   private async estado(l: { codigo: string; chamadaId: string | null; canceladoEm: Date | null }): Promise<EstadoEntregaFarmaerp> {
     if (l.canceladoEm) return { cancelada: true, chamada: null };
     if (!l.chamadaId) return { cancelada: false, chamada: null };
-    const c = await this.prisma.chamadaEntrega.findUnique({ where: { id: l.chamadaId }, select: { id: true, situacao: true, entregadorId: true, coletadaEm: true, devolucao: true, pedidoErp: true } });
+    const c = await this.prisma.chamadaEntrega.findUnique({ where: { id: l.chamadaId }, select: { id: true, situacao: true, entregadorId: true, coletadaEm: true, devolucao: true, pedidoErp: true, paradaAtual: true } });
     if (!c) return { cancelada: false, chamada: null };
     const parada = c.pedidoErp === l.codigo ? null : await this.prisma.paradaExtraChamada.findFirst({ where: { chamadaId: c.id, pedidoErp: l.codigo }, select: { entregueEm: true } });
     return {
       cancelada: false,
-      chamada: { situacao: c.situacao, comEntregador: !!c.entregadorId, coletada: !!c.coletadaEm, devolvida: !!c.devolucao, entregue: parada ? !!parada.entregueEm : c.situacao === 'CONCLUIDA' && !c.devolucao },
+      chamada: { situacao: c.situacao, comEntregador: !!c.entregadorId, coletada: !!c.coletadaEm, devolvida: !!c.devolucao, // O destino principal (ordem 0) foi entregue quando a chamada passou para a parada seguinte.
+      entregue: parada ? !!parada.entregueEm : c.paradaAtual > 0 || (c.situacao === 'CONCLUIDA' && !c.devolucao) },
     };
   }
 
@@ -211,8 +212,9 @@ export class FarmaerpService implements OnApplicationBootstrap, OnModuleDestroy 
       const c = await this.prisma.chamadaEntrega.findFirst({ where: { id: l.chamadaId, empresaId: loja.empresaId }, select: { id: true, situacao: true, pedidoErp: true, _count: { select: { paradas: true } } } });
       if (c && c.situacao !== 'CONCLUIDA' && c.situacao !== 'CANCELADA') {
         const sozinha = c.pedidoErp === l.codigo && c._count.paradas === 0;
-        if (sozinha) await this.chamadas.cancelar(loja.empresaId, c.id, motivo, null);
-        else await this.anotarNaChamada(c.id, `A venda da entrega ${l.codigo} foi cancelada no FarmaERP: combine com o entregador.`);
+        let cancelou = false;
+        if (sozinha) cancelou = await this.chamadas.cancelar(loja.empresaId, c.id, motivo, null).then(() => true, () => false);
+        if (!cancelou) await this.anotarNaChamada(c.id, `A venda da entrega ${l.codigo} foi cancelada no FarmaERP: combine com o entregador.`);
       }
     }
     await this.prisma.pedidoErpEntrega.update({ where: { id: l.id }, data: { canceladoEm: new Date(), mensagem: `${motivo}.`, ...(l.situacao === 'PENDENTE' ? { situacao: 'IGNORADO' } : {}) } });
@@ -228,6 +230,8 @@ export class FarmaerpService implements OnApplicationBootstrap, OnModuleDestroy 
   // Pedidos (Flow → FarmaERP) ----------------------------------------------------------------
 
   async pedidosPendentes(loja: LojaFarmaerp): Promise<{ orders: PedidoFarmaerp[] }> {
+    // A primeira busca abre a janela: pedido feito antes de o FarmaERP buscar (até concluído) não vira orçamento.
+    await this.prisma.integracaoFarmaerp.updateMany({ where: { id: loja.integracaoId, pedidosDesde: null }, data: { pedidosDesde: new Date() } });
     const i = await this.prisma.integracaoFarmaerp.findUnique({ where: { id: loja.integracaoId }, select: { pedidosDesde: true } });
     if (!i?.pedidosDesde) return { orders: [] };
     const lista = await this.prisma.pedido.findMany({
@@ -269,7 +273,8 @@ export class FarmaerpService implements OnApplicationBootstrap, OnModuleDestroy 
     try {
       await this.preparar();
       await this.procurarMudancas(agora);
-      await this.enviarPendentes(agora);
+      // Uma loja que demora a responder não segura o mapa e as chamadas das outras.
+      void this.enviarPendentes(agora).catch((e) => this.log.error(`Envio dos avisos: ${(e as Error).message}`));
       if (agora.getTime() - this.ultimaFaxina > 3_600_000) {
         this.ultimaFaxina = agora.getTime();
         const limite = new Date(agora.getTime() - DIAS_REGISTRO_FARMAERP * DIA_MS);
@@ -323,6 +328,7 @@ export class FarmaerpService implements OnApplicationBootstrap, OnModuleDestroy 
           const { count } = await tx.pedidoErpEntrega.updateMany({ where: { id: l.id, webhookEstado: l.webhookEstado }, data: { webhookEstado: status } });
           if (!count) return;
           const corpo = { event: 'delivery.status', delivery_id: l.externoId, status: status as StatusEntregaFarmaerp, at: new Date().toISOString() };
+          await tx.envioFarmaerp.updateMany({ where: { integracaoId: loja.id, evento: 'delivery.status', enviadoEm: null, falhouEm: null, corpo: { contains: `"delivery_id":"${l.externoId}"` } }, data: { falhouEm: agora, ultimoErro: 'Trocado por uma situação mais nova.' } });
           await tx.envioFarmaerp.create({ data: { integracaoId: loja.id, evento: 'delivery.status', corpo: JSON.stringify(corpo), proximaEm: agora } });
           n++;
         });
@@ -344,14 +350,26 @@ export class FarmaerpService implements OnApplicationBootstrap, OnModuleDestroy 
   }
 
   async enviarPendentes(agora = new Date()): Promise<number> {
-    const pendentes = await this.prisma.envioFarmaerp.findMany({ where: { enviadoEm: null, falhouEm: null, proximaEm: { lte: agora } }, orderBy: { proximaEm: 'asc' }, take: 60, select: { id: true, integracaoId: true } });
-    const porLoja = new Map<string, string[]>();
-    for (const p of pendentes) porLoja.set(p.integracaoId, [...(porLoja.get(p.integracaoId) ?? []), p.id].slice(0, AVISOS_POR_LOJA));
-    // Lojas em paralelo; dentro da loja, na ordem.
-    await Promise.all([...porLoja.values()].map(async (ids) => {
-      for (const id of ids) await this.enviar(id, agora).catch((e) => this.log.warn(`Aviso ${id}: ${(e as Error).message}`));
-    }));
-    return pendentes.length;
+    if (this.enviando) return 0;
+    this.enviando = true;
+    try {
+      const vencido = { enviadoEm: null, falhouEm: null, proximaEm: { lte: agora } };
+      const lojas = await this.prisma.envioFarmaerp.groupBy({ by: ['integracaoId'], where: vencido, take: 50, orderBy: { integracaoId: 'asc' } });
+      let n = 0;
+      // Lojas em paralelo; dentro da loja, os mais antigos primeiro.
+      await Promise.all(
+        lojas.map(async ({ integracaoId }) => {
+          const ids = await this.prisma.envioFarmaerp.findMany({ where: { ...vencido, integracaoId }, orderBy: { criadoEm: 'asc' }, take: AVISOS_POR_LOJA, select: { id: true } });
+          for (const { id } of ids) {
+            n++;
+            await this.enviar(id, agora).catch((e) => this.log.warn(`Aviso ${id}: ${(e as Error).message}`));
+          }
+        }),
+      );
+      return n;
+    } finally {
+      this.enviando = false;
+    }
   }
 
   private async enviar(id: string, agora: Date): Promise<void> {

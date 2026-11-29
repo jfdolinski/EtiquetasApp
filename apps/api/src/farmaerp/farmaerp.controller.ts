@@ -29,6 +29,7 @@ import type { UsuarioRequisicao } from '../auth/usuario-requisicao';
 import { LIMITE_POR_MINUTO_FARMAERP, PREFIXO_CHAVE_FARMAERP, type PainelFarmaerp, type PedidoFarmaerp } from '@etiquetas/shared';
 import { erroErp, FarmaerpService, type LojaFarmaerp } from './farmaerp.service';
 
+const MAX_FALHAS_POR_MINUTO = 30;
 const CHAVE = new RegExp(`^${PREFIXO_CHAVE_FARMAERP}[A-Za-z0-9_-]{16,200}$`);
 
 interface RequisicaoErp extends Request {
@@ -69,17 +70,29 @@ export class FiltroErp implements ExceptionFilter {
 @Injectable()
 export class ChaveFarmaerpGuard implements CanActivate {
   private readonly janela = new Map<string, number[]>();
+  private readonly falhas = new Map<string, number[]>();
+
+  /** Chave errada pelo mesmo IP: até 30 por minuto (as rotas não passam pelo limite geral). */
+  private falhou(ip: string): never {
+    const agora = Date.now();
+    this.falhas.set(ip, [...(this.falhas.get(ip) ?? []).filter((t) => agora - t < 60_000), agora]);
+    if (this.falhas.size > 10_000) this.falhas.clear();
+    throw erroErp(401, 'BAD_KEY');
+  }
 
   constructor(private readonly servico: FarmaerpService) {}
 
   async canActivate(ctx: ExecutionContext): Promise<boolean> {
     const req = ctx.switchToHttp().getRequest<RequisicaoErp>();
     const res = ctx.switchToHttp().getResponse<Response>();
+    const ip = req.ip ?? '';
+    const recentesFalhas = (this.falhas.get(ip) ?? []).filter((t) => Date.now() - t < 60_000);
+    if (recentesFalhas.length >= MAX_FALHAS_POR_MINUTO) throw erroErp(429, 'RATE_LIMITED');
     res.on('finish', () => void this.servico.registrar(req.lojaFarmaerp?.empresaId ?? null, req.method, (req.route as { path?: string } | undefined)?.path ?? req.path, res.statusCode));
     const [tipo, chave] = (req.headers.authorization ?? '').split(' ');
-    if (tipo !== 'Bearer' || !chave || !CHAVE.test(chave)) throw erroErp(401, 'BAD_KEY');
+    if (tipo !== 'Bearer' || !chave || !CHAVE.test(chave)) this.falhou(ip);
     const loja = await this.servico.lojaDaChave(chave);
-    if (!loja) throw erroErp(401, 'BAD_KEY');
+    if (!loja) this.falhou(ip);
     req.lojaFarmaerp = { integracaoId: loja.id, empresaId: loja.empresaId, nome: loja.empresa.nomeFantasia || loja.empresa.razaoSocial };
     if (empresaBloqueada(loja.empresa)) throw erroErp(403, 'STORE_INACTIVE');
     const agora = Date.now();

@@ -43,7 +43,7 @@ Todo erro sai como `{ "code": "TEXTO_CURTO" }`, sem dado pessoal:
 | --- | --- |
 | Chave ausente, inválida ou trocada | 401 `BAD_KEY` |
 | Empresa desativada ou bloqueada | 403 `STORE_INACTIVE` |
-| Mais de 120 chamadas por minuto na mesma chave | 429 `RATE_LIMITED` |
+| Mais de 120 chamadas por minuto na mesma chave, ou mais de 30 chaves erradas por minuto do mesmo IP | 429 `RATE_LIMITED` |
 | Corpo inválido | 422, com o código do campo: `INVALID_ADDRESS`, `INVALID_ID`, `INVALID_RESULT`… |
 | Não encontrado, ou de outra filial | 404 `NOT_FOUND` |
 
@@ -81,8 +81,10 @@ por filial: a FE-1 de uma filial não tem nada a ver com a FE-1 de outra.
 
 ### Pedidos
 
-Descem os pedidos da loja (link do cliente e vendas do vendedor pelo aplicativo) criados depois de
-gerar a primeira chave. O `id` é o número do pedido no Flow. Os campos seguem o contrato:
+Descem os pedidos da loja (link do cliente e vendas do vendedor pelo aplicativo) criados depois da
+**primeira busca** do FarmaERP (`GET /orders`). Assim, o que foi vendido antes de ele começar a buscar,
+inclusive pedidos já concluídos, não vira orçamento atrasado. O aviso `order.created` também só sai
+a partir daí. O `id` é o número do pedido no Flow. Os campos seguem o contrato:
 
 - **Itens:** o código de barras e o código do produto.
 - **`prepaid`:** sempre `false`, porque o Flow não recebe pagamento online.
@@ -119,7 +121,7 @@ Os dois são calculados na hora de cada tentativa, sobre o corpo exato que vai n
   | `failed` | Houve devolução à loja. |
   | `cancelled` | O FarmaERP cancelou, ou a empresa ignorou a entrega. |
 
-  Se o entregador desiste, ou a empresa cancela a chamada e a venda volta a esperar outro entregador, nada é avisado. Cada status vai uma vez.
+  Se o entregador desiste, ou a empresa cancela a chamada e a venda volta a esperar outro entregador, nada é avisado. Cada status vai uma vez. Uma situação que passa mais rápido que o relógio (5 s) pode não ser avisada: o FarmaERP recebe a seguinte, por exemplo `delivered` sem o `out_for_delivery` antes. Status novo aposenta o anterior que ainda não tinha saído, para não chegar fora de ordem.
 
 - **`order.created`:** um aviso para cada pedido novo da filial. O FarmaERP busca o pedido pela rota de pedidos.
 

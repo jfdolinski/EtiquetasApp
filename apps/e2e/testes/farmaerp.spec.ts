@@ -121,6 +121,28 @@ test('FarmaERP: chave, loja inativa, outra loja, entrega repetida, cancelamento 
   const sem = (await erp('/deliveries', { chave, metodo: 'POST', corpo: entrega('Lugar Que Nao Existe, 9') })).j.id;
   await expect.poll(async () => (await linhaDaEntrega(emp.id, sem))?.mensagem ?? '', { timeout: 30_000 }).toMatch(/não achado no mapa/);
 
+  // Ignorar na tela conta como cancelamento (o FarmaERP recebe "cancelled") e não volta para a lista.
+  const linhaSem = await linhaDaEntrega(emp.id, sem);
+  expect((await pedir('POST', `/entregas/pedidos-erp/${linhaSem.id}/ignorar`, { token: emp.adminToken })).status).toBe(200);
+  expect((await linhaDaEntrega(emp.id, sem)).cancelado_em).not.toBeNull();
+  expect((await pedir('POST', `/entregas/pedidos-erp/${linhaSem.id}/voltar`, { token: emp.adminToken })).status).toBe(409);
+  expect((await erp(`/deliveries/${sem}/cancel`, { chave, metodo: 'POST', corpo: { reason: 'sale_cancelled' } })).status).toBe(200);
+
+  // Em rota: o entregador aceitou e a venda é cancelada; a chamada é cancelada como no site.
+  const e3 = entrega('Rua das Flores, 100 - Centro');
+  const terceira = (await erp('/deliveries', { chave, metodo: 'POST', corpo: e3 })).j.id;
+  await expect.poll(async () => (await linhaDaEntrega(emp.id, terceira))?.chamada_id ?? null, { timeout: 30_000 }).not.toBeNull();
+  const ch3 = (await linhaDaEntrega(emp.id, terceira)).chamada_id;
+  await pedir('POST', `/entregas/chamadas/${ch3}/parar-distribuicao`, { token: emp.adminToken });
+  await pedir('POST', `/entregas/chamadas/${ch3}/oferecer`, { token: emp.adminToken, corpo: { entregadorId: ent.id } });
+  const of3 = await pedir('GET', '/entregador/oferta', { token: ent.token });
+  await pedir('POST', `/entregador/ofertas/${of3.j.id}/aceitar`, { token: ent.token });
+  await pedir('POST', `/entregador/chamadas/${ch3}/avancar`, { token: ent.token, corpo: { para: 'NA_COLETA', ...C, precisao: 5 } });
+  await pedir('POST', `/entregador/chamadas/${ch3}/avancar`, { token: ent.token, corpo: { para: 'COLETADA', ...C, volumes: 1 } });
+  expect(await erp(`/deliveries/${terceira}/cancel`, { chave, metodo: 'POST', corpo: { reason: 'sale_cancelled' } })).toEqual({ status: 200, j: { id: terceira } });
+  expect((await pedir('GET', '/entregador/chamadas', { token: ent.token })).j.map((c: { id: string }) => c.id)).not.toContain(ch3);
+  expect((await pedir('GET', `/entregas/chamadas/${ch3}`, { token: emp.adminToken })).j.situacao).toBe('CANCELADA');
+
   // Loja inativa.
   await sql(`UPDATE empresas SET ativa = false WHERE id = $1`, [emp.id]);
   expect(await erp('/ping', { chave })).toEqual({ status: 403, j: { code: 'STORE_INACTIVE' } });
@@ -142,6 +164,43 @@ test('FarmaERP: chave, loja inativa, outra loja, entrega repetida, cancelamento 
   const nova = (await pedir('POST', '/entregas/farmaerp/chave', { token: emp.adminToken })).j.chave;
   expect((await erp('/ping', { chave })).status).toBe(401);
   expect((await erp('/ping', { chave: nova })).status).toBe(200);
+  await sql(`UPDATE entregadores SET online = false WHERE id = $1`, [ent.id]);
+});
+
+test('FarmaERP: duas vendas na mesma chamada, a primeira entregue e a segunda cancelada', async () => {
+  test.setTimeout(120_000);
+  const { tokenSuper, emp, C, chave } = await lojaFarmaerp();
+  await sql(`UPDATE integracoes_farmaerp SET chamar_automatico = false WHERE empresa_id = $1`, [emp.id]);
+  const P1 = deslocar(C, 800);
+  const P2 = deslocar(C, 1600);
+  await enderecoConhecido('Rua Um, 1 - Centro', P1);
+  await enderecoConhecido('Rua Dois, 2 - Centro', P2);
+  const a = (await erp('/deliveries', { chave, metodo: 'POST', corpo: entrega('Rua Um, 1 - Centro') })).j.id;
+  const b = (await erp('/deliveries', { chave, metodo: 'POST', corpo: entrega('Rua Dois, 2 - Centro') })).j.id;
+  await expect.poll(async () => (await linhaDaEntrega(emp.id, b))?.preparado_em ?? null, { timeout: 30_000 }).not.toBeNull();
+  await expect.poll(async () => (await linhaDaEntrega(emp.id, a))?.mensagem ?? '', { timeout: 30_000 }).toMatch(/Esperando a empresa/);
+  const [la, lb] = [await linhaDaEntrega(emp.id, a), await linhaDaEntrega(emp.id, b)];
+  const r = (await pedir('POST', '/entregas/juntar', { token: emp.adminToken, corpo: { pedidoIds: [], pedidoErpIds: [la.id, lb.id] } })).j;
+  expect(r.observacao).toContain('FarmaERP · venda');
+  const c = await pedir('POST', '/entregas/chamadas', { token: emp.adminToken, corpo: { tipo: 'ENTREGA', origem: r.origem, destino: r.destino, serieEsperada: null, observacao: r.observacao, pedidoId: null, pedidoErpId: r.pedidoErpId, paradasExtras: r.paradasExtras } });
+  expect(c.status, JSON.stringify(c.j)).toBe(201);
+  const ent = await entregadorOnline(tokenSuper, deslocar(C, 40), `Duo${randomUUID().slice(0, 4)} Teste`);
+  await pedir('POST', `/entregas/chamadas/${c.j.id}/oferecer`, { token: emp.adminToken, corpo: { entregadorId: ent.id } });
+  const of = await pedir('GET', '/entregador/oferta', { token: ent.token });
+  await pedir('POST', `/entregador/ofertas/${of.j.id}/aceitar`, { token: ent.token });
+  const av = (corpo: Record<string, unknown>) => pedir('POST', `/entregador/chamadas/${c.j.id}/avancar`, { token: ent.token, corpo });
+  await av({ para: 'NA_COLETA', ...C, precisao: 5 });
+  await av({ para: 'COLETADA', ...C, volumes: 2 });
+  // Primeira parada (a venda "a", pelo menor caminho) entregue; a chamada segue para a segunda.
+  await av({ para: 'NO_DESTINO', ...P1, precisao: 5 });
+  const codigo = (await pedir('GET', `/entregas/chamadas/${c.j.id}`, { token: emp.adminToken })).j.codigoConfirmacao;
+  expect((await av({ para: 'CONCLUIDA', ...P1, codigo })).j.situacao).toBe('COLETADA');
+  expect(await erp(`/deliveries/${a}/cancel`, { chave, metodo: 'POST', corpo: { reason: 'sale_cancelled' } })).toEqual({ status: 409, j: { code: 'ALREADY_DELIVERED' } });
+  // A segunda ainda não foi entregue: a venda é cancelada, mas a chamada (com a outra já entregue) só ganha a anotação.
+  expect((await erp(`/deliveries/${b}/cancel`, { chave, metodo: 'POST', corpo: { reason: 'sale_cancelled' } })).status).toBe(200);
+  const depois = (await pedir('GET', `/entregas/chamadas/${c.j.id}`, { token: emp.adminToken })).j;
+  expect(depois.situacao).toBe('COLETADA');
+  expect(depois.historico.map((h: { texto: string }) => h.texto)).toEqual(expect.arrayContaining([expect.stringContaining(`entrega ${b} foi cancelada no FarmaERP`)]));
   await sql(`UPDATE entregadores SET online = false WHERE id = $1`, [ent.id]);
 });
 
@@ -191,6 +250,11 @@ test('FarmaERP: pedidos pendentes com ack e webhook assinado que aguenta o 404',
     await sql(`UPDATE integracoes_farmaerp SET api_url = $2 WHERE empresa_id = $1`, [emp.id, `http://localhost:${PORTA}`]);
 
     const loja = await lojaDePedidos(emp);
+    // Pedido feito antes de o FarmaERP buscar pela primeira vez não desce (nem vira orçamento atrasado).
+    const antigo = await novoPedido(loja, emp.id);
+    expect(await erp('/orders?status=pending', { chave })).toEqual({ status: 200, j: { orders: [] } });
+    expect(await erp(`/orders/${antigo.numero}/ack`, { chave, metodo: 'POST', corpo: { quote_code: 'F1', result: 'created' } })).toEqual({ status: 404, j: { code: 'NOT_FOUND' } });
+    await new Promise((r) => setTimeout(r, 50));
     const p1 = await novoPedido(loja, emp.id);
     const pendentes = await erp('/orders?status=pending', { chave });
     expect(pendentes.status).toBe(200);
