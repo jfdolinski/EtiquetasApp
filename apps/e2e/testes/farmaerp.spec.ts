@@ -13,11 +13,11 @@ const ITENS = [{ codigo: '10', nome: 'Dipirona 500 mg', precoCentavos: 1290, est
 const PORTA = 8095;
 
 /** Chamada às rotas do FarmaERP, como ele faz: sem seguir redirecionamento. */
-async function erp(caminho: string, opcoes: { chave?: string; metodo?: string; corpo?: unknown } = {}) {
+async function erp(caminho: string, opcoes: { chave?: string; metodo?: string; corpo?: unknown; cnpj?: string } = {}) {
   const r = await fetch(`${API}/erp/v1${caminho}`, {
     method: opcoes.metodo ?? 'GET',
     redirect: 'manual',
-    headers: { ...(opcoes.chave ? { Authorization: `Bearer ${opcoes.chave}` } : {}), ...(opcoes.corpo !== undefined ? { 'Content-Type': 'application/json' } : {}) },
+    headers: { ...(opcoes.chave ? { Authorization: `Bearer ${opcoes.chave}` } : {}), ...(opcoes.cnpj !== undefined ? { 'X-Store-Cnpj': opcoes.cnpj } : {}), ...(opcoes.corpo !== undefined ? { 'Content-Type': 'application/json' } : {}) },
     body: opcoes.corpo !== undefined ? JSON.stringify(opcoes.corpo) : undefined,
   });
   return { status: r.status, j: await r.json().catch(() => null) };
@@ -75,7 +75,14 @@ test('FarmaERP: chave, loja inativa, outra loja, entrega repetida, cancelamento 
   expect(await erp('/ping')).toEqual({ status: 401, j: { code: 'BAD_KEY' } });
   expect(await erp('/ping', { chave: 'flw_chaveQueNaoExiste_123456' })).toEqual({ status: 401, j: { code: 'BAD_KEY' } });
   expect(await erp('/ping', { chave: 'nao-e-chave' })).toEqual({ status: 401, j: { code: 'BAD_KEY' } });
-  expect(await erp('/ping', { chave })).toEqual({ status: 200, j: { store: nome } });
+  const [{ cnpj }] = await sql(`SELECT cnpj FROM empresas WHERE id = $1`, [emp.id]);
+  expect(await erp('/ping', { chave })).toEqual({ status: 200, j: { store: nome, cnpj } });
+  // CNPJ da filial junto com a chave: o mesmo (com máscara) passa; outro ou inválido é recusado.
+  const comMascara = `${cnpj.slice(0, 2)}.${cnpj.slice(2, 5)}.${cnpj.slice(5, 8)}/${cnpj.slice(8, 12)}-${cnpj.slice(12)}`;
+  expect((await erp('/ping', { chave, cnpj: comMascara })).status).toBe(200);
+  expect(await erp('/ping', { chave, cnpj: cnpj === '11444777000161' ? '11222333000181' : '11444777000161' })).toEqual({ status: 403, j: { code: 'CNPJ_MISMATCH' } });
+  expect(await erp('/ping', { chave, cnpj: '123' })).toEqual({ status: 422, j: { code: 'INVALID_CNPJ' } });
+  expect((await erp('/deliveries', { chave, metodo: 'POST', cnpj: '11444777000161', corpo: {} })).status).toBe(cnpj === '11444777000161' ? 422 : 403);
   // A chave da API da etapa 14 não entra aqui, nem esta lá.
   expect((await pedir('GET', '/integracao/entregas/v1/chamadas?referencia=x', { token: chave })).status).toBe(401);
 

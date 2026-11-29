@@ -42,6 +42,9 @@ export function FarmaErp() {
             <p>
               <strong>1.</strong> Gere a chave desta filial e cadastre na retaguarda do FarmaERP, com o endereço do Flow: <code className="rounded bg-slate-100 px-1">{enderecoDaApi()}</code>
             </p>
+            <p className="text-slate-600">
+              CNPJ desta empresa: <strong data-testid="cnpj-farmaerp">{p.cnpj}</strong>. Cadastre a chave só na filial com esse CNPJ: o FarmaERP manda o CNPJ da filial junto com a chave, e o Flow recusa se não for o mesmo.
+            </p>
             {p.ligada && (
               <p className="text-slate-600">
                 Chave atual: <code className="text-xs">{p.prefixo}…</code>, gerada em {p.chaveEm ? formatarData(p.chaveEm) : '—'}. Gerar outra corta a atual na hora.
@@ -85,6 +88,9 @@ export function FarmaErp() {
         <Modal titulo="Chave da filial" aberto aoFechar={() => setChave(null)}>
           <div className="space-y-4 text-sm">
             <Alerta tipo="aviso">Copie agora: a chave não aparece de novo. Cadastre na retaguarda do FarmaERP, nunca em lugar público.</Alerta>
+            <p>
+              Cadastre só na filial de CNPJ <strong>{painel.data?.cnpj}</strong>. Com outro CNPJ, o Flow recusa as chamadas.
+            </p>
             <Copiar rotulo="Chave da filial" valor={chave} testid="chave-farmaerp" />
             <Copiar rotulo="Endereço do Flow (FLOW_URL)" valor={enderecoDaApi()} testid="flow-url" />
             <Botao onClick={() => setChave(null)}>Já copiei</Botao>

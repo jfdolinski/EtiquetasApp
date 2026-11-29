@@ -17,6 +17,7 @@ import {
   statusDoAck,
   STATUS_FINAIS_FARMAERP,
   statusParaFarmaerp,
+  formatarCnpj,
   urlDoWebhookFarmaerp,
   vendaDaEntrega,
   type ConfigFarmaerp,
@@ -52,6 +53,7 @@ export interface LojaFarmaerp {
   integracaoId: string;
   empresaId: string;
   nome: string;
+  cnpj: string;
 }
 
 /** Erro no formato do contrato: `{ "code": "..." }`. */
@@ -91,6 +93,7 @@ export class FarmaerpService implements OnApplicationBootstrap, OnModuleDestroy 
 
   async painel(empresaId: string): Promise<PainelFarmaerp> {
     const i = await this.prisma.integracaoFarmaerp.findUnique({ where: { empresaId } });
+    const empresa = await this.prisma.empresa.findUniqueOrThrow({ where: { id: empresaId }, select: { cnpj: true } });
     const [chamadas, envios, falha] = await Promise.all([
       this.prisma.chamadaFarmaerp.findMany({ where: { empresaId }, orderBy: { criadoEm: 'desc' }, take: 30 }),
       i ? this.prisma.envioFarmaerp.groupBy({ by: ['enviadoEm', 'falhouEm'], where: { integracaoId: i.id, criadoEm: { gte: new Date(Date.now() - 7 * DIA_MS) } }, _count: { _all: true } }) : Promise.resolve([]),
@@ -99,6 +102,7 @@ export class FarmaerpService implements OnApplicationBootstrap, OnModuleDestroy 
     const soma = (f: (e: { enviadoEm: Date | null; falhouEm: Date | null }) => boolean) => envios.filter(f).reduce((s, e) => s + e._count._all, 0);
     return {
       ligada: !!i?.chaveHash,
+      cnpj: formatarCnpj(empresa.cnpj),
       prefixo: i?.prefixo ?? null,
       chaveEm: i?.chaveEm?.toISOString() ?? null,
       config: { filialId: i?.filialId ?? null, apiUrl: i?.apiUrl ?? null, chamarAutomatico: i?.chamarAutomatico ?? true },
@@ -136,7 +140,7 @@ export class FarmaerpService implements OnApplicationBootstrap, OnModuleDestroy 
   async lojaDaChave(chave: string) {
     return this.prisma.integracaoFarmaerp.findUnique({
       where: { chaveHash: hashDoToken(chave) },
-      select: { id: true, empresaId: true, empresa: { select: { ativa: true, statusAssinatura: true, nomeFantasia: true, razaoSocial: true } } },
+      select: { id: true, empresaId: true, empresa: { select: { ativa: true, statusAssinatura: true, nomeFantasia: true, razaoSocial: true, cnpj: true } } },
     });
   }
 

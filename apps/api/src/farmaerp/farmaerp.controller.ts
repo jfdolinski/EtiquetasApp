@@ -26,7 +26,7 @@ import type { Request, Response } from 'express';
 import { empresaBloqueada } from '../auth/acesso-empresa';
 import { EmpresaAtual, Publico, RequerPermissao, UsuarioAtual } from '../auth/decorators';
 import type { UsuarioRequisicao } from '../auth/usuario-requisicao';
-import { LIMITE_POR_MINUTO_FARMAERP, PREFIXO_CHAVE_FARMAERP, type PainelFarmaerp, type PedidoFarmaerp } from '@etiquetas/shared';
+import { CABECALHO_CNPJ_FARMAERP, LIMITE_POR_MINUTO_FARMAERP, PREFIXO_CHAVE_FARMAERP, problemaNoCnpjFarmaerp, type PainelFarmaerp, type PedidoFarmaerp } from '@etiquetas/shared';
 import { erroErp, FarmaerpService, type LojaFarmaerp } from './farmaerp.service';
 
 const MAX_FALHAS_POR_MINUTO = 30;
@@ -93,7 +93,11 @@ export class ChaveFarmaerpGuard implements CanActivate {
     if (tipo !== 'Bearer' || !chave || !CHAVE.test(chave)) this.falhou(ip);
     const loja = await this.servico.lojaDaChave(chave);
     if (!loja) this.falhou(ip);
-    req.lojaFarmaerp = { integracaoId: loja.id, empresaId: loja.empresaId, nome: loja.empresa.nomeFantasia || loja.empresa.razaoSocial };
+    req.lojaFarmaerp = { integracaoId: loja.id, empresaId: loja.empresaId, nome: loja.empresa.nomeFantasia || loja.empresa.razaoSocial, cnpj: loja.empresa.cnpj };
+    // Chave cadastrada na filial errada: o CNPJ que o FarmaERP manda precisa ser o da empresa da chave.
+    const cnpj = req.headers[CABECALHO_CNPJ_FARMAERP];
+    const problemaCnpj = problemaNoCnpjFarmaerp(Array.isArray(cnpj) ? cnpj[0] : cnpj, loja.empresa.cnpj);
+    if (problemaCnpj) throw erroErp(problemaCnpj === 'INVALID_CNPJ' ? 422 : 403, problemaCnpj);
     if (empresaBloqueada(loja.empresa)) throw erroErp(403, 'STORE_INACTIVE');
     const agora = Date.now();
     const recentes = (this.janela.get(loja.id) ?? []).filter((t) => agora - t < 60_000);
@@ -116,8 +120,8 @@ export class ErpV1Controller {
   constructor(private readonly servico: FarmaerpService) {}
 
   @Get('ping')
-  ping(@LojaAtual() loja: LojaFarmaerp): { store: string } {
-    return { store: loja.nome };
+  ping(@LojaAtual() loja: LojaFarmaerp): { store: string; cnpj: string } {
+    return { store: loja.nome, cnpj: loja.cnpj };
   }
 
   @Post('deliveries')

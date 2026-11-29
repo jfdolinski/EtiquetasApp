@@ -20,7 +20,8 @@ empresa. A ligação faz duas coisas:
    - o endereço do Flow, na variável `FLOW_URL`: a API do Flow sem barra no fim, por exemplo
      `https://flow.exemplo.com.br/api`.
 
-   O FarmaERP confere a chave chamando `GET /erp/v1/ping`.
+   O FarmaERP confere a chave chamando `GET /erp/v1/ping`, que devolve o nome e o CNPJ da empresa.
+   A tela do Flow mostra o CNPJ da empresa junto da chave: cadastre só na filial com esse CNPJ.
 4. Para os avisos (webhook), preencha no mesmo bloco o **ID da filial no FarmaERP** (um uuid) e o
    **Endereço da API do FarmaERP**. Sem os dois, a filial funciona, mas não recebe avisos.
 5. **Chamar o entregador sozinho** vem ligado. Com ele, cada venda que chega abre a chamada pelas
@@ -37,11 +38,18 @@ empresa. A ligação faz duas coisas:
 
 Todas exigem `Authorization: Bearer flw_...` e valem só para a filial da chave.
 
+**CNPJ junto com a chave.** O FarmaERP deve mandar em toda chamada o CNPJ da filial no cabeçalho
+`X-Store-Cnpj` (com ou sem máscara). O Flow compara com o CNPJ da empresa da chave, e assim uma chave
+cadastrada na filial errada é recusada antes de criar qualquer entrega. Sem o cabeçalho, nada é conferido,
+para o FarmaERP que ainda não manda continuar funcionando.
+
 Todo erro sai como `{ "code": "TEXTO_CURTO" }`, sem dado pessoal:
 
 | Situação | Resposta |
 | --- | --- |
 | Chave ausente, inválida ou trocada | 401 `BAD_KEY` |
+| CNPJ em `X-Store-Cnpj` diferente do da empresa da chave | 403 `CNPJ_MISMATCH` |
+| CNPJ em `X-Store-Cnpj` inválido | 422 `INVALID_CNPJ` |
 | Empresa desativada ou bloqueada | 403 `STORE_INACTIVE` |
 | Mais de 120 chamadas por minuto na mesma chave, ou mais de 30 chaves erradas por minuto do mesmo IP | 429 `RATE_LIMITED` |
 | Corpo inválido | 422, com o código do campo: `INVALID_ADDRESS`, `INVALID_ID`, `INVALID_RESULT`… |
@@ -52,7 +60,7 @@ status, empresa e horário. O bloco do FarmaERP na tela mostra as últimas.
 
 | Rota | O que faz |
 | --- | --- |
-| `GET /ping` | `200 { "store": "<nome da empresa>" }` |
+| `GET /ping` | `200 { "store": "<nome da empresa>", "cnpj": "<14 caracteres, sem máscara>" }` |
 | `POST /deliveries` | Cria a entrega da venda e responde `201 { "id": "FE-12" }`. O mesmo `id` do FarmaERP devolve `200` com a entrega que já existe. |
 | `POST /deliveries/{id do Flow}/cancel` | `200`, inclusive para entrega que já estava cancelada. Entrega já feita: `409 ALREADY_DELIVERED`. |
 | `GET /orders?status=pending` | `{ "orders": [...] }`: até 100 pedidos, dos mais antigos para os mais novos. |
@@ -136,5 +144,5 @@ Os dois são calculados na hora de cada tentativa, sobre o corpo exato que vai n
 
 - **Regras:** `packages/shared/src/farmaerp.test.ts`.
 - **Assinatura:** `apps/api/src/farmaerp/assinatura.spec.ts` confere com um vetor fixo, calculado com `openssl dgst -sha256 -hmac`.
-- **De ponta a ponta:** `apps/e2e/testes/farmaerp.spec.ts`. Cobre chave errada, loja inativa, outra filial, entrega repetida, cancelamento de entrega já feita, limite por minuto, ack repetido, pedido cancelado depois do ack e o webhook recebido por um servidor local que primeiro responde 404.
+- **De ponta a ponta:** `apps/e2e/testes/farmaerp.spec.ts`. Cobre chave errada, CNPJ diferente ou inválido, loja inativa, outra filial, entrega repetida, cancelamento de entrega já feita, limite por minuto, ack repetido, pedido cancelado depois do ack e o webhook recebido por um servidor local que primeiro responde 404.
 - Nenhum teste chama o FarmaERP de verdade, e os endereços vêm do cache de endereços, sem o Nominatim.

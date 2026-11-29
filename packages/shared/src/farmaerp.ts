@@ -1,4 +1,5 @@
 import { ROTULO_PAGAMENTO, type EnderecoPedido, type FormaPagamento, type ItemConferido } from './pedidos';
+import { normalizarCnpj, validarCnpj } from './cnpj';
 
 /**
  * Integração com o FarmaERP (ERP de farmácia), contrato em docs/FARMAERP.md. Cada filial do FarmaERP
@@ -241,6 +242,8 @@ export interface ConfigFarmaerp {
 
 export interface PainelFarmaerp {
   ligada: boolean;
+  /** CNPJ desta empresa, formatado: o FarmaERP manda o da filial em `X-Store-Cnpj` e precisa ser igual. */
+  cnpj: string;
   /** Começo da chave, para reconhecer. */
   prefixo: string | null;
   chaveEm: string | null;
@@ -258,3 +261,18 @@ export function problemaNaConfigFarmaerp(c: ConfigFarmaerp): string | null {
 
 /** Endereço do webhook da filial, sem barra dobrada. */
 export const urlDoWebhookFarmaerp = (apiUrl: string, filialId: string) => `${apiUrl.replace(/\/+$/, '')}/integrations/flow/branches/${filialId}/webhook`;
+
+/** Cabeçalho com o CNPJ da filial: o Flow confere com o CNPJ da empresa da chave. */
+export const CABECALHO_CNPJ_FARMAERP = 'x-store-cnpj';
+
+/**
+ * Confere o CNPJ que o FarmaERP mandou com o da empresa da chave. Sem o cabeçalho, nada é conferido
+ * (FarmaERP antigo); com ele, só passa o mesmo CNPJ (com ou sem máscara).
+ * Devolve o código do erro do contrato, ou null.
+ */
+export function problemaNoCnpjFarmaerp(enviado: string | undefined, daEmpresa: string): 'INVALID_CNPJ' | 'CNPJ_MISMATCH' | null {
+  if (enviado === undefined || enviado.trim() === '') return null;
+  const c = normalizarCnpj(enviado.trim());
+  if (!validarCnpj(c)) return 'INVALID_CNPJ';
+  return c === normalizarCnpj(daEmpresa) ? null : 'CNPJ_MISMATCH';
+}

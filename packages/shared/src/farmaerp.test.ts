@@ -13,8 +13,7 @@ import {
   statusParaFarmaerp,
   urlDoWebhookFarmaerp,
   vendaDaEntrega,
-  type EntregaFarmaerp,
-} from './farmaerp';
+  type EntregaFarmaerp, problemaNoCnpjFarmaerp } from './farmaerp';
 
 const entrega = (e: Partial<EntregaFarmaerp> = {}): EntregaFarmaerp => ({
   id: '0195f3a0-0000-7000-8000-000000000001',
@@ -150,5 +149,17 @@ describe('configuração e webhook', () => {
     expect(esperaDoWebhookFarmaerp(2, criado, criado)).toBe(60_000);
     expect(esperaDoWebhookFarmaerp(50, criado, new Date(criado.getTime() + 3_600_000))).toBe(3_600_000);
     expect(esperaDoWebhookFarmaerp(50, criado, new Date(criado.getTime() + 23.5 * 3_600_000))).toBeNull();
+  });
+});
+
+describe('problemaNoCnpjFarmaerp', () => {
+  it('confere o CNPJ da filial com o da empresa da chave', () => {
+    expect(problemaNoCnpjFarmaerp(undefined, '11222333000181')).toBeNull();
+    expect(problemaNoCnpjFarmaerp('  ', '11222333000181')).toBeNull();
+    expect(problemaNoCnpjFarmaerp('11.222.333/0001-81', '11222333000181')).toBeNull();
+    expect(problemaNoCnpjFarmaerp('11222333000181', '11222333000181')).toBeNull();
+    expect(problemaNoCnpjFarmaerp('11444777000161', '11222333000181')).toBe('CNPJ_MISMATCH');
+    expect(problemaNoCnpjFarmaerp('11222333000182', '11222333000181')).toBe('INVALID_CNPJ');
+    expect(problemaNoCnpjFarmaerp('abc', '11222333000181')).toBe('INVALID_CNPJ');
   });
 });
