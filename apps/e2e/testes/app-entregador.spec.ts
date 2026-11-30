@@ -326,7 +326,7 @@ test('metas e bônus das empresas e o suporte do Flow pelo app', async ({ page, 
 
   await page.getByRole('button', { name: 'Metas e bônus' }).click();
   await expect(page.getByLabel(`Meta ${nome}`, { exact: false })).toContainText('3 chamadas = R$ 45,00 de bônus');
-  await expect(page.getByLabel('0 de 3 chamadas')).toBeVisible();
+  await expect(page.getByLabel(`Meta ${nome}`, { exact: false }).getByLabel('0 de 3 chamadas')).toBeVisible();
   await page.getByRole('button', { name: 'Voltar' }).click();
 
   await page.getByRole('tab', { name: /Avisos/ }).click();
@@ -338,8 +338,11 @@ test('metas e bônus das empresas e o suporte do Flow pelo app', async ({ page, 
   await page.getByRole('button', { name: 'Enviar ao suporte' }).click();
   await expect(page.getByText('Paguei o Pix ontem à noite e não apareceu.')).toBeVisible();
   const [chamado] = await sql<{ id: string }>(`SELECT id FROM chamados_suporte WHERE entregador_id = $1`, [ent.id]);
-  await pedir('POST', `/plataforma/suporte/${chamado.id}/mensagens`, { token: tokenSuper, corpo: { texto: 'Conferimos e liberamos as diárias.' } });
+  // Sai do chamado antes da resposta: aberto, ele marca como lida (e a corrida deixava o teste instável).
   await page.getByRole('button', { name: 'Voltar' }).click();
+  await page.getByRole('button', { name: 'Voltar' }).click();
+  await pedir('POST', `/plataforma/suporte/${chamado.id}/mensagens`, { token: tokenSuper, corpo: { texto: 'Conferimos e liberamos as diárias.' } });
+  await page.getByRole('button', { name: 'Falar com o suporte do Flow' }).click();
   await expect(page.getByText('1 resposta nova')).toBeVisible();
   await page.getByRole('button', { name: /Chamado \d+: Diária não caiu/ }).click();
   await expect(page.getByText('Conferimos e liberamos as diárias.')).toBeVisible();
