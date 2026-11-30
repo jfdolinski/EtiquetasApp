@@ -72,7 +72,7 @@ export function PedidosErp({ config, mapa, abrirChamada }: { config: ConfigEntre
           {(ler.error ?? acao.error ?? abrir.error) && <Alerta>{(ler.error ?? acao.error ?? abrir.error)!.message}</Alerta>}
           <Tabela colunas={['Pedido', 'Serviço', 'Cliente', 'Endereço', 'Situação', 'Lido em', '']} vazio={p.pedidos.length === 0}>
             {p.pedidos.map((x) => {
-              const podeChamar = gerencia && !x.farmaerp?.cancelada && (x.situacao === 'PENDENTE' || (x.situacao === 'CHAMADA' && x.chamada?.situacao === 'CANCELADA'));
+              const podeChamar = gerencia && !x.farmaerp?.cancelada && !x.farmaerp?.baixadaEm && (x.situacao === 'PENDENTE' || (x.situacao === 'CHAMADA' && x.chamada?.situacao === 'CANCELADA'));
               return (
                 <tr key={x.id} data-testid="pedido-erp">
                   <td className="px-4 py-2.5 font-medium">

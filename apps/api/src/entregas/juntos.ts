@@ -79,7 +79,7 @@ export class JuntosService {
         take: 100,
         select: { id: true, numero: true, situacao: true, modalidade: true, endereco: true, clienteNome: true },
       }),
-      this.prisma.pedidoErpEntrega.findMany({ where: { empresaId, situacao: 'PENDENTE', canceladoEm: null }, orderBy: { criadoEm: 'asc' }, take: 100 }),
+      this.prisma.pedidoErpEntrega.findMany({ where: { empresaId, situacao: 'PENDENTE', canceladoEm: null, baixadaEm: null }, orderBy: { criadoEm: 'asc' }, take: 100 }),
     ]);
     const emParadas = new Set(
       (await this.prisma.paradaExtraChamada.findMany({ where: { pedidoId: { in: flow.map((p) => p.id) }, chamada: { empresaId, situacao: ativas } }, select: { pedidoId: true } })).map((p) => p.pedidoId),
