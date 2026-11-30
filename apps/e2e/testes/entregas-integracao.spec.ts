@@ -273,8 +273,8 @@ test('Site: metas, roteirizar, integração e suporte', async ({ page }) => {
 
   // Metas.
   await page.getByRole('tab', { name: 'Metas' }).click();
-  const hoje = new Intl.DateTimeFormat('sv', { timeZone: 'America/Sao_Paulo' }).format(new Date());
-  const semana = new Intl.DateTimeFormat('sv', { timeZone: 'America/Sao_Paulo' }).format(new Date(Date.now() + 6 * 86_400_000));
+  // O formulário lê as datas no fuso do navegador (no CI, UTC): "hoje" precisa ser o dele.
+  const [hoje, semana] = await page.evaluate(() => [new Date().toLocaleDateString('sv'), new Date(Date.now() + 6 * 86_400_000).toLocaleDateString('sv')]);
   await page.getByLabel('Nome').fill('Semana do almoço');
   await page.getByLabel('Do dia').fill(hoje);
   await page.getByLabel('Até o dia').fill(semana);
