@@ -71,7 +71,8 @@ export async function pagamentoPdf(
   p: { pagoEm: string; totalCentavos: number; observacao: string; criadoEm: string; criadoPorNome: string | null },
   empresa: string,
   entregador: { nome: string; chavePix: string },
-  linhas: { numero: number; tipo: keyof typeof ROTULO_TIPO_CHAMADA; concluidaEm: string; destino: string; valorCentavos: number; extraCentavos: number; cancelada: boolean }[],
+  /** `taxa` só no PDF que a empresa baixa: o entregador vê só o valor dele. */
+  linhas: { numero: number; tipo: keyof typeof ROTULO_TIPO_CHAMADA; concluidaEm: string; destino: string; valorCentavos: number; extraCentavos: number; cancelada: boolean; taxa?: { centavos: number; percentual: number } }[],
   fuso: string,
   lancamentos: { em: string; descricao: string; valorCentavos: number }[] = [],
 ): Promise<Uint8Array> {
@@ -117,6 +118,10 @@ export async function pagamentoPdf(
     const celulas = [String(l.numero), data(diaNoFuso(new Date(l.concluidaEm), fuso)), l.cancelada ? 'Taxa de cancelamento' : ROTULO_TIPO_CHAMADA[l.tipo], l.destino.slice(0, 44), formatarCentavos(l.valorCentavos + l.extraCentavos)];
     celulas.forEach((t, i) => escrever(t, colunas[i], 9));
     y -= 13;
+    if (l.taxa && !l.cancelada && l.taxa.percentual < 100) {
+      escrever(`Entregador: ${l.taxa.percentual} % da taxa de entrega de ${formatarCentavos(l.taxa.centavos)}`, colunas[3], 8, normal, CINZA);
+      y -= 12;
+    }
   }
   // Turnos (a receber) e descontos de avaria (negativos), na mesma tabela.
   for (const l of lancamentos) {

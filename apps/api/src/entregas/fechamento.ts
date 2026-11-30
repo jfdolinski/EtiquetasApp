@@ -452,7 +452,7 @@ export class FechamentoService {
         empresa: { select: { nomeFantasia: true, razaoSocial: true } },
         entregador: { select: { nome: true, chavePix: true } },
         criadoPor: { select: { nome: true } },
-        chamadas: { orderBy: { concluidaEm: 'asc' }, select: { numero: true, tipo: true, concluidaEm: true, destino: true, valorCentavos: true, extraCentavos: true, situacao: true } },
+        chamadas: { orderBy: { concluidaEm: 'asc' }, select: { numero: true, tipo: true, concluidaEm: true, destino: true, valorCentavos: true, extraCentavos: true, situacao: true, taxaCentavos: true, percentualEntregador: true } },
         lancamentos: { orderBy: { criadoEm: 'asc' }, select: { descricao: true, valorCentavos: true, criadoEm: true } },
       },
     });
@@ -461,7 +461,7 @@ export class FechamentoService {
       { pagoEm: f.pagoEm.toISOString().slice(0, 10), totalCentavos: f.totalCentavos, observacao: f.observacao, criadoEm: f.criadoEm.toISOString(), criadoPorNome: f.criadoPor?.nome ?? null },
       f.empresa.nomeFantasia || f.empresa.razaoSocial,
       f.entregador,
-      f.chamadas.map((c) => ({ numero: c.numero, tipo: c.tipo as TipoChamada, concluidaEm: (c.concluidaEm ?? f.criadoEm).toISOString(), destino: destinoCurto(c.destino), valorCentavos: c.valorCentavos, extraCentavos: c.extraCentavos, cancelada: c.situacao === 'CANCELADA' })),
+      f.chamadas.map((c) => ({ numero: c.numero, tipo: c.tipo as TipoChamada, concluidaEm: (c.concluidaEm ?? f.criadoEm).toISOString(), destino: destinoCurto(c.destino), valorCentavos: c.valorCentavos, extraCentavos: c.extraCentavos, cancelada: c.situacao === 'CANCELADA', ...(filtro.empresaId ? { taxa: { centavos: c.taxaCentavos, percentual: c.percentualEntregador } } : {}) })),
       config().fusoHorario,
       f.lancamentos.map((l) => ({ em: l.criadoEm.toISOString(), descricao: l.descricao, valorCentavos: l.valorCentavos })),
     );

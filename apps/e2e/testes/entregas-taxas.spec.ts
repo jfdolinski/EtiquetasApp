@@ -73,7 +73,7 @@ test('API: taxa de R$ 10,00 a 90 % com 10 min de espera paga R$ 11,00; a 50 %, R
   expect(gravada).toEqual({ percentual_entregador: 90, valor_centavos: 1100 });
 });
 
-test('tela: aba Taxas de entrega e a prévia da chamada com a parte do entregador', async ({ page }) => {
+test('tela: aba Taxas de entrega e a taxa no detalhe da chamada', async ({ page }) => {
   test.setTimeout(90_000);
   const tokenSuper = await superToken();
   const emp = await empresaComBase(tokenSuper);
@@ -96,13 +96,14 @@ test('tela: aba Taxas de entrega e a prévia da chamada com a parte do entregado
   await entrega.getByLabel('Parte do entregador na taxa (%)').fill('50');
   await page.getByRole('button', { name: 'Salvar taxas' }).click();
   await expect(page.getByText('Taxas salvas.')).toBeVisible();
+  await page.screenshot({ path: 'test-results/entregas-taxas-aba.png', fullPage: true });
   const cfg = (await pedir('GET', '/entregas/config', { token: emp.adminToken })).j.config;
   expect(cfg.precos.ENTREGA).toMatchObject({ baseCentavos: 1000, porKmCentavos: 0, kmIncluso: 50, percentualEntregador: 50 });
   // Configuração não tem mais a tabela.
   await page.getByRole('tab', { name: 'Configuração' }).click();
   await expect(page.getByLabel('Parte do entregador na taxa (%)')).toHaveCount(0);
 
-  // Prévia na nova chamada: taxa e a parte do entregador.
+  // A prévia (API) e o detalhe da chamada mostram a taxa e a parte do entregador.
   const corpo = { tipo: 'ENTREGA', origem: parada({ lat: -23.5505, lon: -46.6333 }, 'Praça da Sé, 1'), destino: parada({ lat: -23.5614, lon: -46.6559 }, 'Av. Paulista, 1000'), serieEsperada: null, observacao: '' };
   expect((await pedir('POST', '/entregas/chamadas/previa', { token: emp.adminToken, corpo })).j).toMatchObject({ taxaCentavos: 1000, valorCentavos: 500 });
   const ch = (await pedir('POST', '/entregas/chamadas', { token: emp.adminToken, corpo })).j;
