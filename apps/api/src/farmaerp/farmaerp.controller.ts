@@ -155,6 +155,12 @@ export class ErpV1Controller {
     return this.servico.pedidosPendentes(loja);
   }
 
+  @Post('orders/:id/status')
+  @HttpCode(200)
+  andamentoDoPedido(@LojaAtual() loja: LojaFarmaerp, @Param('id') id: string, @Body() corpo: unknown): Promise<Record<string, never>> {
+    return this.servico.andamentoDoPedido(loja, id, corpo);
+  }
+
   @Post('orders/:id/ack')
   @HttpCode(200)
   ack(@LojaAtual() loja: LojaFarmaerp, @Param('id') id: string, @Body() corpo: unknown): Promise<Record<string, never>> {

@@ -12,6 +12,17 @@ import {
   problemaNaEntregaFarmaerp,
   problemaNaTaxaFarmaerp,
   problemaNoAndamentoFarmaerp,
+  lerAndamentoDoPedidoFarmaerp,
+  itensDoCaixa,
+  mudancasDoCaixa,
+  situacaoMudaPeloCaixa,
+  SITUACAO_DO_STATUS_PEDIDO,
+  AUTOR_CAIXA_FARMAERP,
+  rotuloSituacaoPedido,
+  totaisDoPedido,
+  type EventoPedido,
+  type ModalidadeEntrega,
+  type SituacaoPedido,
   MODALIDADE_DO_MODO_FARMAERP,
   CONFIG_PEDIDOS_PADRAO,
   cobraPorDistancia,
@@ -325,6 +336,60 @@ export class FarmaerpService implements OnApplicationBootstrap, OnModuleDestroy 
     const orcamento = typeof c.quote_code === 'string' && c.quote_code.trim() ? c.quote_code.trim() : p.erpOrcamento;
     await this.prisma.pedido.update({ where: { id: p.id }, data: { erpOrcamento: orcamento, erpResultado: resultado, erpAckStatus: statusDoAck(resultado), erpAckEm: new Date() } });
     return {};
+  }
+
+  /**
+   * O caixa do FarmaERP manda o andamento do pedido (aceite, pronto, concluído, cancelado) e, se trocou
+   * produtos ou valores, os itens e valores de agora. A primeira chamada liga o "só acompanhar" da loja
+   * (`pedidosAndamentoDesde`). Aviso repetido, atrasado ou de pedido já terminado responde 200 sem mexer.
+   */
+  async andamentoDoPedido(loja: LojaFarmaerp, id: string, corpo: unknown): Promise<Record<string, never>> {
+    await this.prisma.integracaoFarmaerp.updateMany({ where: { id: loja.integracaoId, pedidosAndamentoDesde: null }, data: { pedidosAndamentoDesde: new Date() } });
+    const a = lerAndamentoDoPedidoFarmaerp(corpo, new Date());
+    if ('erro' in a) throw erroErp(422, a.erro);
+    if (!/^\d{1,9}$/.test(id)) throw erroErp(404, 'NOT_FOUND');
+    const i = await this.prisma.integracaoFarmaerp.findUnique({ where: { id: loja.integracaoId }, select: { pedidosDesde: true } });
+    if (!i?.pedidosDesde) throw erroErp(404, 'NOT_FOUND');
+    for (let tentativa = 0; tentativa < 3; tentativa++) {
+      const p = await this.prisma.pedido.findFirst({
+        where: { empresaId: loja.empresaId, numero: Number(id), criadoEm: { gte: i.pedidosDesde } },
+        select: { id: true, situacao: true, modalidade: true, itens: true, taxaCentavos: true, descontoCentavos: true, trocoParaCentavos: true, historico: true, atualizadoEm: true, propostaEm: true },
+      });
+      if (!p) throw erroErp(404, 'NOT_FOUND');
+      const de = p.situacao as SituacaoPedido;
+      const para = SITUACAO_DO_STATUS_PEDIDO[a.status];
+      const muda = situacaoMudaPeloCaixa(de, para);
+      // Pedido terminado (o cliente cancelou ou confirmou) não muda mais, nem os itens.
+      if (!muda && (de === 'CONCLUIDO' || de === 'CANCELADO')) return {};
+      const antes = { itens: p.itens as unknown as ItemConferido[], taxaCentavos: p.taxaCentavos, descontoCentavos: p.descontoCentavos };
+      const depois =
+        a.status === 'cancelled'
+          ? antes
+          : { itens: a.itens ? itensDoCaixa(a.itens, antes.itens) : antes.itens, taxaCentavos: a.taxaCentavos ?? antes.taxaCentavos, descontoCentavos: a.descontoCentavos ?? antes.descontoCentavos };
+      const mudancas = mudancasDoCaixa(antes, depois);
+      if (!muda && !mudancas.length) return {};
+      const em = a.em.toISOString();
+      const eventos: EventoPedido[] = [];
+      if (mudancas.length) eventos.push({ em, texto: `Alterado no caixa: ${mudancas.join('; ')}`, por: AUTOR_CAIXA_FARMAERP });
+      if (muda) eventos.push({ em, texto: para === 'CANCELADO' ? `Cancelado no caixa${a.motivo ? `: ${a.motivo}` : ''}` : rotuloSituacaoPedido(para, p.modalidade as ModalidadeEntrega), por: AUTOR_CAIXA_FARMAERP });
+      const total = totaisDoPedido(depois.itens, depois.taxaCentavos, p.trocoParaCentavos, depois.descontoCentavos).totalCentavos;
+      const { count } = await this.prisma.pedido.updateMany({
+        where: { id: p.id, atualizadoEm: p.atualizadoEm },
+        data: {
+          ...(muda ? { situacao: para } : {}),
+          ...(muda && para === 'EM_SEPARACAO' ? { aceitoEm: a.em } : {}),
+          ...(muda && para === 'CANCELADO' ? { motivoCancelamento: a.motivo } : {}),
+          ...(mudancas.length ? { itens: depois.itens as unknown as Prisma.InputJsonValue, taxaCentavos: depois.taxaCentavos, descontoCentavos: depois.descontoCentavos, totalCentavos: total } : {}),
+          // A proposta feita no Flow antes de o caixa assumir perde a vez.
+          ...(p.propostaEm ? { proposta: Prisma.DbNull, propostaEm: null } : {}),
+          historico: [...((p.historico as unknown as EventoPedido[]) ?? []), ...eventos] as unknown as Prisma.InputJsonValue,
+        },
+      });
+      if (!count) continue;
+      if (muda && para === 'CANCELADO') await this.chamadas.aoCancelarPedido(loja.empresaId, p.id).catch(() => undefined);
+      return {};
+    }
+    throw erroErp(409, 'CONFLICT');
   }
 
   // Relógio ----------------------------------------------------------------------------------

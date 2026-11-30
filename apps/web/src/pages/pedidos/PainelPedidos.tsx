@@ -13,6 +13,7 @@ import {
   problemaNaProposta,
   PROXIMA_SITUACAO,
   rotuloAvancar,
+  MENSAGEM_PEDIDO_NO_CAIXA,
   rotuloSituacaoPedido,
   ROTULO_MODALIDADE,
   ROTULO_PAGAMENTO,
@@ -101,6 +102,7 @@ export function PainelPedidos() {
                 <span className="flex shrink-0 flex-col items-end gap-1">
                   <Selo cor={COR_SITUACAO[p.situacao]}>{rotuloSituacaoPedido(p.situacao, p.modalidade)}</Selo>
                   {p.aguardandoCliente && <span className="text-xs text-amber-700">Esperando o cliente</span>}
+                  {p.noCaixa && <span className="text-xs text-slate-500">No caixa do FarmaERP</span>}
                   <span className="text-xs font-medium text-slate-700">{formatarCentavos(p.totalCentavos)}</span>
                 </span>
               </button>
@@ -154,7 +156,7 @@ function RespostaDoItem({ pedidoId, item, podeResponder, aoSalvar }: { pedidoId:
 function DetalhePedido({ id }: { id: string }) {
   const { empresaId, pode } = useAuth();
   const cliente = useQueryClient();
-  const podeGerenciar = pode('pedido.gerenciar');
+  const podeEditar = pode('pedido.gerenciar');
   const chave = ['pedido', empresaId, id];
   const { data: p, error } = useQuery({ queryKey: chave, queryFn: () => api<PedidoCompleto>(`/pedidos/${id}`), refetchInterval: 15_000 });
   const [propondo, setPropondo] = useState(false);
@@ -175,6 +177,8 @@ function DetalhePedido({ id }: { id: string }) {
   const proxima = PROXIMA_SITUACAO[p.situacao];
   const avancar = rotuloAvancar(p.situacao, p.modalidade);
   const aberto = p.situacao !== 'CONCLUIDO' && p.situacao !== 'CANCELADO';
+  // Pedido do caixa do FarmaERP: aceite, troca e cancelamento são feitos lá; aqui só se acompanha.
+  const podeGerenciar = podeEditar && !p.noCaixa;
   const mapa = p.endereco ? linkMapa(p.endereco) : null;
   const ponto = p.endereco?.localizacao ?? null;
 
@@ -190,6 +194,11 @@ function DetalhePedido({ id }: { id: string }) {
         <Selo cor={COR_SITUACAO[p.situacao]}>{rotuloSituacaoPedido(p.situacao, p.modalidade)}</Selo>
       </div>
 
+      {p.noCaixa && (
+        <p className="rounded-md border border-slate-200 bg-slate-50 px-3 py-2 text-sm text-slate-700" data-testid="pedido-no-caixa">
+          {MENSAGEM_PEDIDO_NO_CAIXA}
+        </p>
+      )}
       {situacao.error && <Alerta>{(situacao.error as Error).message}</Alerta>}
       {podeGerenciar && aberto && (
         <div className="flex flex-wrap gap-2">
@@ -214,7 +223,7 @@ function DetalhePedido({ id }: { id: string }) {
       )}
       {p.situacao === 'CONCLUIDO' && podeGerenciar && <Botao variante="secundario" onClick={() => setFolha(true)}>Folha de lançamento</Botao>}
       {p.aguardandoCliente && <p className="text-xs text-amber-700">A próxima etapa espera a resposta do cliente à alteração.</p>}
-      <EntregaDoPedido p={p} />
+      {!p.noCaixa && <EntregaDoPedido p={p} />}
       <NotaDoPedido pedidoId={p.id} concluido={p.situacao === 'CONCLUIDO'} />
 
       {p.proposta && (

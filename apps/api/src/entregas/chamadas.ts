@@ -123,7 +123,10 @@ import {
   type SituacaoChamada,
   type TipoChamada,
   type TipoVeiculo,
+  MENSAGEM_ENTREGA_NO_CAIXA,
+  pedidoNoCaixaFarmaerp,
 } from '@etiquetas/shared';
+import { caixaFarmaerpDesde } from '../farmaerp/caixa';
 import { Prisma } from '@prisma/client';
 import { EmpresaAtual, Publico, RequerPermissao, UsuarioAtual } from '../auth/decorators';
 import type { UsuarioRequisicao } from '../auth/usuario-requisicao';
@@ -466,8 +469,9 @@ export class ChamadasService implements OnApplicationBootstrap, OnModuleDestroy 
 
   /** Pedido da empresa, com entrega, em andamento e sem outra chamada ativa. */
   private async conferirPedido(empresaId: string, pedidoId: string): Promise<string> {
-    const p = await this.prisma.pedido.findFirst({ where: { id: pedidoId, empresaId }, select: { id: true, situacao: true, modalidade: true, endereco: true } });
+    const p = await this.prisma.pedido.findFirst({ where: { id: pedidoId, empresaId }, select: { id: true, situacao: true, modalidade: true, endereco: true, criadoEm: true, erpResultado: true } });
     if (!p) throw new NotFoundException('Pedido não encontrado.');
+    if (pedidoNoCaixaFarmaerp(await caixaFarmaerpDesde(this.prisma, empresaId), p)) throw new ConflictException(MENSAGEM_ENTREGA_NO_CAIXA);
     if (!pedidoPodeChamarEntregador({ modalidade: p.modalidade as ModalidadeEntrega, situacao: p.situacao as SituacaoPedido, endereco: p.endereco as unknown as EnderecoPedido | null })) throw new ConflictException('Só pedido com entrega, em separação ou saindo, chama entregador.');
     const ativa = await this.prisma.chamadaEntrega.findFirst({ where: { empresaId, pedidoId, situacao: { in: ['ABERTA', ...SITUACOES_EM_ANDAMENTO] } }, select: { numero: true } });
     if (ativa) throw new ConflictException(`Este pedido já tem a chamada nº ${ativa.numero} em andamento.`);
@@ -836,6 +840,9 @@ export class ChamadasService implements OnApplicationBootstrap, OnModuleDestroy 
   async chamarParaPedido(empresaId: string, pedidoId: string, autorId: string | null): Promise<void> {
     const cfg = await this.empresas.config(empresaId);
     if (!cfg.chamarAoAceitarPedido) return;
+    // Pedido do caixa do FarmaERP: a entrega vem de lá (Pedidos do ERP), não chama de novo.
+    const pedido = await this.prisma.pedido.findFirst({ where: { id: pedidoId, empresaId }, select: { criadoEm: true, erpResultado: true } });
+    if (!pedido || pedidoNoCaixaFarmaerp(await caixaFarmaerpDesde(this.prisma, empresaId), pedido)) return;
     const anotar = async (texto: string) => {
       const e = [{ em: new Date().toISOString(), texto, por: null }];
       await this.prisma.$executeRaw`UPDATE pedidos SET historico = historico || ${JSON.stringify(e)}::jsonb WHERE id = ${pedidoId}::uuid`;

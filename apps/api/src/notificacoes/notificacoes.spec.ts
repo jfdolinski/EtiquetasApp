@@ -37,6 +37,7 @@ function montar(opcoes: { abertas?: Aberta[]; regra?: Record<string, unknown>; u
     trabalhoImpressao: { findFirst: jest.fn(async () => ({ criadoEm: opcoes.ultimoTrabalho ?? new Date('2026-10-30T13:00:00Z'), modeloNome: 'Gôndola' })) },
     agente: { findMany: jest.fn(async () => [{ id: 'a1' }, { id: 'a2' }]) },
     empresa: { findUnique: jest.fn(async () => ({ criadoEm: new Date('2026-01-01') })) },
+    integracaoFarmaerp: { findUnique: jest.fn(async () => null) },
     pedido: { findMany: jest.fn(async (_a?: unknown) => [{ id: 'p1', numero: 7, clienteNome: 'Maria', totalCentavos: 6329, criadoEm: new Date(AGORA.getTime() - 2 * 60_000) }]) },
   };
   const online = new Set(opcoes.online ?? ['a1']);

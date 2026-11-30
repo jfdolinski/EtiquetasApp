@@ -1,6 +1,7 @@
 import { useCallback, useEffect, useState } from 'react';
 import { FlatList, Linking, Pressable, RefreshControl, ScrollView, StyleSheet, Text, TextInput, View } from 'react-native';
 import type { PedidoCompleto, PedidoResumo } from '../../../packages/shared/src/pedidos-painel';
+import { MENSAGEM_PEDIDO_NO_CAIXA } from '../../../packages/shared/src/farmaerp';
 import type { UsuarioLogado } from '../../../packages/shared/src/tipos';
 import type { Api } from './api';
 import {
@@ -97,6 +98,7 @@ export function TelaPedidos({ api, usuario, servidor }: { api: Api; usuario: Usu
           <View style={estilos.cabeca}>
             <Text style={estilos.detalhe}>{p.unidades} {p.unidades === 1 ? 'item' : 'itens'} · {formatarCentavos(p.totalCentavos)}</Text>
             {p.aguardandoCliente ? <Text style={[estilos.detalhe, { color: cores.aviso }]}>Esperando o cliente</Text> : null}
+            {p.noCaixa ? <Text style={estilos.detalhe}>No caixa do FarmaERP</Text> : null}
           </View>
         </Pressable>
       )}
@@ -186,13 +188,14 @@ function DetalhePedido({ api, usuario, servidor, id, aoVoltar }: { api: Api; usu
           {p.proposta.diferencas.map((d) => <Text key={d} style={[estilos.detalhe, { color: cores.aviso }]}>• {d}</Text>)}
           <Text style={[estilos.detalhe, { color: cores.aviso }]}>Novo total: {formatarCentavos(p.proposta.totais.totalCentavos)}</Text>
           <Botao titulo="Avisar o cliente no WhatsApp" onPress={() => void Linking.openURL(linkWhatsApp(p.clienteTelefone, mensagemWhatsApp('proposta', p, p.empresa, link)))} />
-          {podeGerenciar ? <><View style={{ height: 8 }} /><Botao titulo="Desistir da alteração" variante="secundario" ocupado={ocupado} onPress={() => void acao('/proposta/desistir')} /></> : null}
+          {podeGerenciar && !p.noCaixa ? <><View style={{ height: 8 }} /><Botao titulo="Desistir da alteração" variante="secundario" ocupado={ocupado} onPress={() => void acao('/proposta/desistir')} /></> : null}
         </View>
       ) : null}
       {p.respostaProposta && !p.proposta ? <Alerta tipo={p.respostaProposta.aceita ? 'ok' : 'aviso'}>O cliente {p.respostaProposta.aceita ? 'aceitou' : 'recusou'} a última alteração.</Alerta> : null}
       {p.motivoCancelamento ? <Alerta>Motivo do cancelamento: {p.motivoCancelamento}</Alerta> : null}
 
-      {podeGerenciar && aberto && !cancelando ? (
+      {p.noCaixa ? <Alerta tipo="aviso">{MENSAGEM_PEDIDO_NO_CAIXA}</Alerta> : null}
+      {podeGerenciar && !p.noCaixa && aberto && !cancelando ? (
         <View style={{ gap: 8, marginBottom: 12 }}>
           {proxima && avancar ? <Botao titulo={avancar} ocupado={ocupado} disabled={p.aguardandoCliente} onPress={() => void acao('/situacao', { situacao: proxima })} /> : null}
           {p.aguardandoCliente ? <Text style={[estilos.detalhe, { color: cores.aviso }]}>A próxima etapa espera a resposta do cliente.</Text> : null}

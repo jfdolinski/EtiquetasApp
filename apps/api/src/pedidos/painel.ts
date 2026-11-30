@@ -36,7 +36,10 @@ import {
   type PropostaPedido,
   type SituacaoPedido,
   type TrabalhoResumo,
+  MENSAGEM_PEDIDO_NO_CAIXA,
+  pedidoNoCaixaFarmaerp,
 } from '@etiquetas/shared';
+import { caixaFarmaerpDesde } from '../farmaerp/caixa';
 import { EmpresaAtual, PermitidoNoApp, RequerPermissao, UsuarioAtual } from '../auth/decorators';
 import type { UsuarioRequisicao } from '../auth/usuario-requisicao';
 import { AuditoriaService } from '../auditoria/auditoria.service';
@@ -169,11 +172,12 @@ export class PainelPedidosService {
       const digitos = busca.replace(/\D/g, '');
       where.OR = [{ clienteNome: { contains: busca, mode: 'insensitive' } }, { vendedor: { nome: { contains: busca, mode: 'insensitive' } } }, ...(digitos ? [{ clienteTelefone: { contains: digitos } }] : []), ...(/^\d{1,9}$/.test(busca) ? [{ numero: Number(busca) }] : [])];
     }
+    const desde = await caixaFarmaerpDesde(this.prisma, empresaId);
     const lista = await this.prisma.pedido.findMany({
       where,
       orderBy: { criadoEm: 'desc' },
       take: LIMITE_LISTA,
-      select: { id: true, numero: true, situacao: true, criadoEm: true, clienteNome: true, modalidade: true, agendamento: true, totalCentavos: true, itens: true, propostaEm: true, vendedor: { select: { nome: true } } },
+      select: { id: true, numero: true, situacao: true, criadoEm: true, clienteNome: true, modalidade: true, agendamento: true, totalCentavos: true, itens: true, propostaEm: true, erpResultado: true, vendedor: { select: { nome: true } } },
     });
     return lista.map((p) => ({
       id: p.id,
@@ -187,7 +191,13 @@ export class PainelPedidosService {
       unidades: unidadesDe(p.itens as unknown as ItemConferido[]),
       aguardandoCliente: !!p.propostaEm,
       vendedorNome: p.vendedor?.nome ?? null,
+      noCaixa: pedidoNoCaixaFarmaerp(desde, p),
     }));
+  }
+
+  /** Pedido tratado no caixa do FarmaERP: a loja só acompanha (o app antigo recebe esta mensagem). */
+  private async exigirForaDoCaixa(empresaId: string, p: PedidoLido) {
+    if (pedidoNoCaixaFarmaerp(await caixaFarmaerpDesde(this.prisma, empresaId), p)) throw new BadRequestException(MENSAGEM_PEDIDO_NO_CAIXA);
   }
 
   private async ler(empresaId: string, id: string): Promise<PedidoLido> {
@@ -234,6 +244,7 @@ export class PainelPedidosService {
       codigoAcompanhamento: decifrar(p.codigoCifrado, config().chaveCriptografia),
       aceitoPorNome: p.aceitoPor?.nome ?? null,
       vendedorNome: p.vendedor?.nome ?? null,
+      noCaixa: pedidoNoCaixaFarmaerp(await caixaFarmaerpDesde(this.prisma, empresaId), p),
       aguardandoCliente: !!proposta,
       proposta: proposta ? { ...proposta, versao: p.propostaEm!.toISOString(), diferencas: diferencasDaPropostaPedido(estado, proposta), totais: totaisDaProposta(estado, proposta) } : null,
       respostaProposta: (p.respostaProposta as { aceita: boolean; em: string } | null) ?? null,
@@ -256,6 +267,7 @@ export class PainelPedidosService {
 
   async mudarSituacao(empresaId: string, id: string, dto: MudarSituacaoDto, usuario: UsuarioRequisicao): Promise<PedidoCompleto> {
     const p = await this.ler(empresaId, id);
+    await this.exigirForaDoCaixa(empresaId, p);
     const de = p.situacao as SituacaoPedido;
     if (!podeMudarSituacao(de, dto.situacao)) throw new BadRequestException(situacaoFinal(de) ? 'Este pedido já terminou.' : 'Não dá para pular etapas.');
     if (dto.situacao !== 'CANCELADO' && p.propostaEm) throw new BadRequestException('Há uma alteração esperando o cliente: espere a resposta ou desista dela.');
@@ -278,6 +290,7 @@ export class PainelPedidosService {
 
   async propor(empresaId: string, id: string, dto: PropostaDto, usuario: UsuarioRequisicao): Promise<PedidoCompleto> {
     const p = await this.ler(empresaId, id);
+    await this.exigirForaDoCaixa(empresaId, p);
     if (situacaoFinal(p.situacao as SituacaoPedido)) throw new BadRequestException('Este pedido já terminou.');
     const proposta: PropostaPedido = {
       itens: (Array.isArray(dto.itens) ? dto.itens : []).map((i) => ({ codigo: String(i?.codigo ?? ''), quantidade: Number(i?.quantidade) })),
@@ -304,6 +317,7 @@ export class PainelPedidosService {
   /** Resposta da loja à observação do cliente sobre um produto. Vazia apaga. Aparece no acompanhamento. */
   async responderItem(empresaId: string, id: string, dto: RespostaItemDto, usuario: UsuarioRequisicao): Promise<PedidoCompleto> {
     const p = await this.ler(empresaId, id);
+    await this.exigirForaDoCaixa(empresaId, p);
     if (situacaoFinal(p.situacao as SituacaoPedido)) throw new BadRequestException('Este pedido já terminou.');
     const itens = p.itens as unknown as ItemConferido[];
     const item = itens.find((i) => i.codigo === dto.codigo);
@@ -326,6 +340,7 @@ export class PainelPedidosService {
 
   async desistirDaProposta(empresaId: string, id: string, usuario: UsuarioRequisicao): Promise<PedidoCompleto> {
     const p = await this.ler(empresaId, id);
+    await this.exigirForaDoCaixa(empresaId, p);
     if (!p.propostaEm) throw new BadRequestException('Não há alteração esperando o cliente.');
     const nome = await this.nomeDe(usuario.id);
     await this.gravar(p, empresaId, {
@@ -339,6 +354,7 @@ export class PainelPedidosService {
 
   /** A folha de quem aceitou o pedido: é o código dele que o ERP precisa receber. */
   private async dadosDaFolha(empresaId: string, p: PedidoLido) {
+    await this.exigirForaDoCaixa(empresaId, p);
     if (p.situacao === 'NOVO') throw new BadRequestException('Aceite o pedido antes de imprimir a folha.');
     if (p.situacao === 'CANCELADO') throw new BadRequestException('Pedido cancelado não tem folha.');
     if (!p.aceitoPor) throw new BadRequestException('Quem aceitou este pedido não está mais no sistema.');

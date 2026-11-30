@@ -40,6 +40,7 @@ import {
   cobraPorDistancia,
   problemaNoEndereco,
   type CotacaoEntrega,
+  pedidoNoCaixaFarmaerp,
 } from '@etiquetas/shared';
 import { EmpresaAtual, PermitidoNoApp, RequerPermissao, UsuarioAtual } from '../auth/decorators';
 import type { UsuarioRequisicao } from '../auth/usuario-requisicao';
@@ -48,6 +49,7 @@ import { config } from '../config';
 import { cifrar, sha256 } from '../cripto';
 import { PrismaService } from '../prisma/prisma.service';
 import { CepService } from './cep';
+import { caixaFarmaerpDesde } from '../farmaerp/caixa';
 import { ChamadasService } from '../entregas/chamadas';
 import { catalogoComReservas, cotarEntrega, enderecoLimpo, momento, recusaPorMudanca, taxaDoPedido } from './loja';
 
@@ -250,11 +252,12 @@ export class VendasService {
 
   /** As últimas vendas do próprio vendedor: quem só vende não vê os pedidos dos outros. */
   async minhas(empresaId: string, usuarioId: string): Promise<PedidoResumo[]> {
+    const desde = await caixaFarmaerpDesde(this.prisma, empresaId);
     const lista = await this.prisma.pedido.findMany({
       where: { empresaId, vendedorId: usuarioId },
       orderBy: { criadoEm: 'desc' },
       take: LIMITE_MINHAS,
-      select: { id: true, numero: true, situacao: true, criadoEm: true, clienteNome: true, modalidade: true, agendamento: true, totalCentavos: true, itens: true, propostaEm: true, vendedor: { select: { nome: true } } },
+      select: { id: true, numero: true, situacao: true, criadoEm: true, clienteNome: true, modalidade: true, agendamento: true, totalCentavos: true, itens: true, propostaEm: true, erpResultado: true, vendedor: { select: { nome: true } } },
     });
     return lista.map((p) => ({
       id: p.id,
@@ -268,6 +271,7 @@ export class VendasService {
       unidades: unidadesDe(p.itens as unknown as ItemConferido[]),
       aguardandoCliente: !!p.propostaEm,
       vendedorNome: p.vendedor?.nome ?? null,
+      noCaixa: pedidoNoCaixaFarmaerp(desde, p),
     }));
   }
 }

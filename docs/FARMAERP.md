@@ -111,7 +111,7 @@ a partir daí. O `id` é o número do pedido no Flow. Os campos seguem o contrat
 
 - **Itens:** o código de barras e o código do produto.
 - **`prepaid`:** sempre `false`, porque o Flow não recebe pagamento online.
-- **Taxa de entrega, desconto e forma de pagamento:** não têm campo no contrato e vão escritos no `note`.
+- **Taxa de entrega, desconto, forma de pagamento e a observação do cliente em cada produto:** não têm campo no contrato e vão escritos no `note` ("Obs. Dipirona: sem caixa").
 
 **Pendente** é:
 - o pedido novo ainda sem ack;
@@ -119,8 +119,31 @@ a partir daí. O `id` é o número do pedido no Flow. Os campos seguem o contrat
 
 O ack `cancelled` confirma o cancelamento; os outros resultados confirmam o pedido novo. Se o ack
 `created` chega depois de o pedido ser cancelado, ele volta como `cancelled`. O orçamento e o
-resultado aparecem no detalhe do pedido. Uma mudança nos itens depois do ack não tem como ser
-avisada, porque o contrato não tem esse status.
+resultado aparecem no detalhe do pedido. Uma mudança nos itens feita no Flow depois do ack não desce;
+com o andamento pelo caixa (abaixo), a loja nem muda mais os itens no Flow.
+
+### Andamento do pedido pelo caixa
+
+`POST /erp/v1/orders/{id}/status`, com o `id` de `GET /orders`:
+
+```json
+{
+  "status": "accepted",
+  "at": "2026-11-30T14:05:00.000Z",
+  "reason": null,
+  "items": [{ "product_code": "10", "barcode": "7890000000001", "name": "DIPIRONA 500MG", "quantity": "2", "unit_price": "11.90", "unit": "CX" }],
+  "delivery_fee": "7.00",
+  "discount": "0.00"
+}
+```
+
+- **`status`:** `accepted` → Em separação, `ready` → Pronto para retirar ou Saiu para entrega, `completed` → Concluído, `cancelled` → Cancelado (com `reason`, até 300 caracteres, que o cliente vê). O caixa pode pular etapas.
+- **Troca:** `items`, `delivery_fee` e `discount` são opcionais. O que vier substitui o do pedido (lista inteira de itens, `name` obrigatório, `product_code` ou `barcode`, quantidade inteira) e o Flow refaz o total. A observação do cliente fica no produto que continua. Com `cancelled`, são ignorados.
+- **Idempotente:** situação igual ou anterior à do pedido, ou pedido já concluído ou cancelado (o cliente pode cancelar ou confirmar o recebimento pelo link), responde `200 {}` e não muda nada. O histórico mostra "Alterado no caixa: …" e a etapa, com o autor **Caixa do FarmaERP**.
+- **Erros:** 404 `NOT_FOUND` (pedido que não desceu), 422 `INVALID_STATUS`, `INVALID_AT`, `INVALID_REASON`, `INVALID_ITEMS`, `INVALID_FEE`, `INVALID_DISCOUNT`, 409 `CONFLICT` (mudou três vezes no meio; tente de novo).
+- **A loja só acompanha:** a primeira chamada desta rota (qualquer uma, até com erro) grava `integracoes_farmaerp.pedidos_andamento_desde`. Daí em diante, os pedidos que descem (`pedidoNoCaixaFarmaerp`: criados depois da primeira busca, com a chave ativa, sem ack `rejected`) aparecem no painel e no app só para ver, com o aviso "Este pedido é tratado no caixa do FarmaERP". A API recusa aceitar, avançar, cancelar, propor, responder sobre o produto e a folha de lançamento (o app antigo recebe essa mensagem). Pedido recusado pelo FarmaERP e pedido de antes da janela seguem com a loja. Antes da primeira chamada, nada muda: um FarmaERP que ainda não manda o andamento não deixa pedido parado.
+- **Entrega:** a entrega desses pedidos vem do caixa por `POST /deliveries` (Pedidos do ERP). O Flow não chama entregador para eles: "Chamar entregador" no pedido, a chamada ao aceitar, Juntar pedidos e Roteirizar deixam esses pedidos de fora. Cancelado no caixa, a chamada aberta ligada ao pedido (de antes) é cancelada.
+- **Avisos:** o evento `pedido_novo` das Notificações não avisa sobre esses pedidos (quem aceita é o caixa).
 
 ### Andamento da venda (versão 2)
 

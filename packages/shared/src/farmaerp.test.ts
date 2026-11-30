@@ -13,7 +13,7 @@ import {
   statusParaFarmaerp,
   urlDoWebhookFarmaerp,
   vendaDaEntrega,
-  type EntregaFarmaerp, problemaNoCnpjFarmaerp, lerAvisoDoFarmaerp , paginaDeProdutosFarmaerp, erroDosProdutosFarmaerp, urlDosProdutosFarmaerp, problemaNoAndamentoFarmaerp, problemaNaTaxaFarmaerp, comCategoriaGeral, vendaDaEntrega, observacaoDaEntrega, problemaNaEntregaFarmaerp, textoDoPagamentoFarmaerp, agendamentoDaVenda, romaneioParaFarmaerp, estadoDoAviso, erroDeRedirecionamentoFarmaerp } from './farmaerp';
+  type EntregaFarmaerp, problemaNoCnpjFarmaerp, lerAvisoDoFarmaerp , paginaDeProdutosFarmaerp, erroDosProdutosFarmaerp, urlDosProdutosFarmaerp, problemaNoAndamentoFarmaerp, problemaNaTaxaFarmaerp, comCategoriaGeral, vendaDaEntrega, observacaoDaEntrega, problemaNaEntregaFarmaerp, textoDoPagamentoFarmaerp, agendamentoDaVenda, romaneioParaFarmaerp, estadoDoAviso, erroDeRedirecionamentoFarmaerp, pedidoNoCaixaFarmaerp, situacaoMudaPeloCaixa, lerAndamentoDoPedidoFarmaerp, itensDoCaixa, mudancasDoCaixa, notaDoPedido } from './farmaerp';
 
 const entrega = (e: Partial<EntregaFarmaerp> = {}): EntregaFarmaerp => ({
   id: '0195f3a0-0000-7000-8000-000000000001',
@@ -302,5 +302,56 @@ describe('endereço que redireciona', () => {
     expect(m).toBe('O endereço da API do FarmaERP redireciona para farma-web.exemplo.com.br/login (307), a tela de login do site: confira se é o endereço da API, e não o do site, em Entregas › Integração ou em FARMAERP_API_URL no servidor.');
     expect(erroDeRedirecionamentoFarmaerp(301, '/novo', 'https://api.exemplo.com.br/x')).toMatch(/redireciona para api\.exemplo\.com\.br\/novo \(301\): confira/);
     expect(erroDeRedirecionamentoFarmaerp(302, null, 'https://api.exemplo.com.br/x')).toMatch(/^O endereço da API do FarmaERP redireciona \(302\): confira/);
+  });
+});
+
+describe('andamento do pedido pelo caixa', () => {
+  const agora = new Date('2026-11-30T15:00:00Z');
+  it('confere quem é do caixa', () => {
+    const desde = new Date('2026-11-30T10:00:00Z');
+    expect(pedidoNoCaixaFarmaerp(null, { criadoEm: agora, erpResultado: null })).toBe(false);
+    expect(pedidoNoCaixaFarmaerp(desde, { criadoEm: agora, erpResultado: 'created' })).toBe(true);
+    expect(pedidoNoCaixaFarmaerp(desde, { criadoEm: new Date('2026-11-30T09:00:00Z'), erpResultado: null })).toBe(false);
+    expect(pedidoNoCaixaFarmaerp(desde, { criadoEm: agora, erpResultado: 'rejected' })).toBe(false);
+  });
+  it('pula etapas para a frente e ignora o atrasado', () => {
+    expect(situacaoMudaPeloCaixa('NOVO', 'CONCLUIDO')).toBe(true);
+    expect(situacaoMudaPeloCaixa('PRONTO', 'EM_SEPARACAO')).toBe(false);
+    expect(situacaoMudaPeloCaixa('EM_SEPARACAO', 'EM_SEPARACAO')).toBe(false);
+    expect(situacaoMudaPeloCaixa('PRONTO', 'CANCELADO')).toBe(true);
+    expect(situacaoMudaPeloCaixa('CANCELADO', 'CONCLUIDO')).toBe(false);
+    expect(situacaoMudaPeloCaixa('CONCLUIDO', 'CANCELADO')).toBe(false);
+  });
+  it('lê o corpo e recusa o que está fora do formato', () => {
+    const ok = lerAndamentoDoPedidoFarmaerp({ status: 'accepted', at: '2026-11-30T14:00:00Z', items: [{ product_code: '123', barcode: '7891', name: 'Dipirona', quantity: '2', unit_price: '12.90' }], delivery_fee: '5.00', discount: 1 }, agora);
+    expect(ok).toEqual({ status: 'accepted', em: new Date('2026-11-30T14:00:00Z'), motivo: null, itens: [{ codigo: '123', codigoBarras: '7891', nome: 'Dipirona', quantidade: 2, precoCentavos: 1290, unidade: null }], taxaCentavos: 500, descontoCentavos: 100 });
+    expect((lerAndamentoDoPedidoFarmaerp({ status: 'ready', at: '2030-01-01T00:00:00Z' }, agora) as { em: Date }).em).toEqual(agora);
+    expect(lerAndamentoDoPedidoFarmaerp({ status: 'sold', at: '2026-11-30T14:00:00Z' }, agora)).toEqual({ erro: 'INVALID_STATUS' });
+    expect(lerAndamentoDoPedidoFarmaerp({ status: 'ready' }, agora)).toEqual({ erro: 'INVALID_AT' });
+    expect(lerAndamentoDoPedidoFarmaerp({ status: 'ready', at: '2026-11-30T14:00:00Z', items: [{ name: 'Sem código', quantity: '1', unit_price: '1.00' }] }, agora)).toEqual({ erro: 'INVALID_ITEMS' });
+    expect(lerAndamentoDoPedidoFarmaerp({ status: 'ready', at: '2026-11-30T14:00:00Z', items: [{ product_code: '1', name: 'X', quantity: '1.5', unit_price: '1.00' }] }, agora)).toEqual({ erro: 'INVALID_ITEMS' });
+    expect(lerAndamentoDoPedidoFarmaerp({ status: 'ready', at: '2026-11-30T14:00:00Z', delivery_fee: '-1' }, agora)).toEqual({ erro: 'INVALID_FEE' });
+    expect(lerAndamentoDoPedidoFarmaerp({ status: 'cancelled', at: '2026-11-30T14:00:00Z', reason: 'x'.repeat(301) }, agora)).toEqual({ erro: 'INVALID_REASON' });
+  });
+  it('troca os itens mantendo a observação do cliente e conta o que mudou', () => {
+    const antigos = [
+      { codigo: '123', nome: 'Dipirona', quantidade: 2, precoCentavos: 1290, codigoBarras: '7891', observacao: 'sem caixa', resposta: 'ok' },
+      { codigo: '456', nome: 'Paracetamol', quantidade: 1, precoCentavos: 800 },
+    ];
+    const novos = itensDoCaixa([{ codigo: '999', codigoBarras: '7891', nome: 'Dipirona genérica', quantidade: 1, precoCentavos: 990, unidade: null }, { codigo: '789', codigoBarras: null, nome: 'Novalgina', quantidade: 1, precoCentavos: 1500, unidade: 'CX' }], antigos);
+    expect(novos).toEqual([
+      { codigo: '123', nome: 'Dipirona genérica', quantidade: 1, precoCentavos: 990, codigoBarras: '7891', observacao: 'sem caixa', resposta: 'ok' },
+      { codigo: '789', nome: 'Novalgina', quantidade: 1, precoCentavos: 1500, unidade: 'CX' },
+    ]);
+    expect(mudancasDoCaixa({ itens: antigos, taxaCentavos: 500, descontoCentavos: 0 }, { itens: novos, taxaCentavos: 700, descontoCentavos: 0 })).toEqual([
+      'Dipirona genérica: 2 → 1',
+      'preço de Dipirona genérica: R$ 12,90 → R$ 9,90',
+      'tirou Paracetamol',
+      'incluiu Novalgina (1)',
+      'taxa de entrega: R$ 5,00 → R$ 7,00',
+    ]);
+  });
+  it('a observação de cada produto desce no note', () => {
+    expect(notaDoPedido({ observacao: '', pagamento: 'PIX', trocoParaCentavos: null, taxaCentavos: 0, descontoCentavos: 0, itens: [{ codigo: '1', nome: 'Dipirona', quantidade: 1, precoCentavos: 100, observacao: 'sem caixa' }] })).toBe('Pagamento: Pix; Obs. Dipirona: sem caixa');
   });
 });

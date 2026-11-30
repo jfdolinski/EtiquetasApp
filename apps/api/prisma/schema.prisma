@@ -2222,6 +2222,8 @@ model IntegracaoFarmaerp {
   chamarAutomatico Boolean   @default(true) @map("chamar_automatico")
   /// Pedidos criados a partir daqui descem para o FarmaERP.
   pedidosDesde     DateTime? @map("pedidos_desde")
+  /// Primeira vez que o caixa mandou o andamento de um pedido: daí em diante a loja só acompanha.
+  pedidosAndamentoDesde DateTime? @map("pedidos_andamento_desde")
   proximoNumero    Int       @default(1) @map("proximo_numero")
   criadoEm         DateTime  @default(now()) @map("criado_em")
   atualizadoEm     DateTime  @updatedAt @map("atualizado_em")

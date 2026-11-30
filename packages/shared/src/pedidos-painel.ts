@@ -169,6 +169,8 @@ export interface PedidoResumo {
   aguardandoCliente: boolean;
   /** Quem lançou pelo aplicativo; nulo no pedido que veio do link. */
   vendedorNome: string | null;
+  /** Tratado no caixa do FarmaERP: a loja só acompanha (`pedidoNoCaixaFarmaerp`). */
+  noCaixa: boolean;
 }
 
 export interface PedidoCompleto extends PedidoResumo {

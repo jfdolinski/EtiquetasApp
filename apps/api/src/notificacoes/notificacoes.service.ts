@@ -23,6 +23,7 @@ import {
   type RegraNotificacaoDados,
   type TesteNotificacaoResposta,
 } from '@etiquetas/shared';
+import { caixaFarmaerpDesde, foraDoCaixa } from '../farmaerp/caixa';
 import { AgentesGateway } from '../agentes/agentes.gateway';
 import { DispositivosService } from '../app-movel/app-movel.module';
 import { EmailService } from '../email/email.service';
@@ -289,7 +290,9 @@ export class NotificacoesService implements OnApplicationBootstrap, OnModuleDest
       }
       case 'pedido_novo': {
         // O problema é o pedido sem ninguém aceitar: some sozinho quando alguém aceita ou cancela.
-        const pedidos = await this.prisma.pedido.findMany({ where: { empresaId, situacao: 'NOVO', criadoEm: { lte: atras(regra.limite * 60_000) } }, orderBy: { criadoEm: 'asc' }, take: 50, select: { id: true, numero: true, clienteNome: true, totalCentavos: true, criadoEm: true } });
+        // Pedido do caixa do FarmaERP é aceito lá: a loja não tem o que fazer aqui.
+        const caixa = foraDoCaixa(await caixaFarmaerpDesde(this.prisma, empresaId));
+        const pedidos = await this.prisma.pedido.findMany({ where: { empresaId, situacao: 'NOVO', criadoEm: { lte: atras(regra.limite * 60_000) }, ...caixa }, orderBy: { criadoEm: 'asc' }, take: 50, select: { id: true, numero: true, clienteNome: true, totalCentavos: true, criadoEm: true } });
         return pedidos.map((p) => ({
           chave: `pedido:${p.id}`,
           titulo: `Pedido nº ${p.numero}`,

@@ -630,3 +630,82 @@ async function entrar(page: Page, email: string, senha: string) {
   await page.getByRole('button', { name: 'Entrar' }).click();
   await expect(page.getByRole('link', { name: 'Minha conta' }).first()).toBeVisible();
 }
+
+test('Pedidos no caixa do FarmaERP: o caixa aceita, troca e conclui; a loja só acompanha e o cliente vê', async ({ page }) => {
+  test.setTimeout(120_000);
+  const { emp, chave } = await lojaFarmaerp();
+  const loja = await lojaDePedidos(emp);
+  const antigo = await novoPedido(loja, emp.id);
+  expect((await erp('/orders?status=pending', { chave })).status).toBe(200);
+  await new Promise((r) => setTimeout(r, 50));
+  const p1 = await novoPedido(loja, emp.id);
+  const p2 = await novoPedido(loja, emp.id);
+  const obter = async (id: string) => (await pedir('GET', `/pedidos/${id}`, { token: emp.adminToken })).j;
+  const andamento = (numero: number, corpo: unknown) => erp(`/orders/${numero}/status`, { chave, metodo: 'POST', corpo });
+  const agora = () => new Date().toISOString();
+
+  // Enquanto o caixa não manda andamento, a loja trata os pedidos como sempre.
+  expect((await obter(p1.id)).noCaixa).toBe(false);
+  expect((await erp(`/orders/${p1.numero}/ack`, { chave, metodo: 'POST', corpo: { quote_code: 'F000200', result: 'created' } })).status).toBe(200);
+  expect((await erp(`/orders/${p2.numero}/ack`, { chave, metodo: 'POST', corpo: { quote_code: null, result: 'rejected' } })).status).toBe(200);
+
+  // Fora do formato e pedido que não desceu.
+  expect(await andamento(p1.numero, { status: 'sold', at: agora() })).toEqual({ status: 422, j: { code: 'INVALID_STATUS' } });
+  expect(await andamento(p1.numero, { status: 'accepted', at: agora(), items: [{ name: 'Sem código', quantity: '1', unit_price: '1.00' }] })).toEqual({ status: 422, j: { code: 'INVALID_ITEMS' } });
+  expect(await andamento(antigo.numero, { status: 'accepted', at: agora() })).toEqual({ status: 404, j: { code: 'NOT_FOUND' } });
+  expect(await andamento(999999, { status: 'accepted', at: agora() })).toEqual({ status: 404, j: { code: 'NOT_FOUND' } });
+
+  // Aceite no caixa: a loja passa a só acompanhar.
+  expect(await andamento(p1.numero, { status: 'accepted', at: agora() })).toEqual({ status: 200, j: {} });
+  let p = await obter(p1.id);
+  expect(p).toMatchObject({ situacao: 'EM_SEPARACAO', noCaixa: true });
+  expect(p.historico.at(-1)).toMatchObject({ texto: 'Em separação', por: 'Caixa do FarmaERP' });
+  expect((await pedir('GET', '/pedidos', { token: emp.adminToken })).j.find((x: { id: string }) => x.id === p1.id).noCaixa).toBe(true);
+  const recusa = await pedir('POST', `/pedidos/${p1.id}/situacao`, { token: emp.adminToken, corpo: { situacao: 'PRONTO' } });
+  expect(recusa.status).toBe(400);
+  expect(recusa.j.message).toMatch(/caixa do FarmaERP/);
+  expect((await pedir('GET', `/entregas/pedidos/${p1.id}/rascunho`, { token: emp.adminToken })).status).toBe(409);
+  // Antes da janela e recusado pelo FarmaERP: seguem com a loja.
+  expect((await obter(antigo.id)).noCaixa).toBe(false);
+  expect((await obter(p2.id)).noCaixa).toBe(false);
+  expect((await pedir('POST', `/pedidos/${p2.id}/situacao`, { token: emp.adminToken, corpo: { situacao: 'CANCELADO', motivo: 'Recusado no caixa' } })).status).toBeLessThan(300);
+
+  // Troca no caixa: os itens e valores de agora substituem os do pedido.
+  const itens = [
+    { product_code: '10', barcode: '7890000000001', name: 'Dipirona 500 mg', quantity: '2', unit_price: '11.90' },
+    { product_code: '20', barcode: null, name: 'Novalgina 1 g', quantity: '1', unit_price: '15.00' },
+  ];
+  expect((await andamento(p1.numero, { status: 'accepted', at: agora(), items: itens, delivery_fee: '7.00' })).status).toBe(200);
+  p = await obter(p1.id);
+  expect(p.totalCentavos).toBe(2 * 1190 + 1500 + 700);
+  expect(p.itens.map((i: { codigo: string; quantidade: number }) => [i.codigo, i.quantidade])).toEqual([['10', 2], ['20', 1]]);
+  expect(p.historico.at(-1).texto).toBe('Alterado no caixa: Dipirona 500 mg: 1 → 2; preço de Dipirona 500 mg: R$ 12,90 → R$ 11,90; incluiu Novalgina 1 g (1); taxa de entrega: R$ 5,00 → R$ 7,00');
+  // Repetido não muda nada; atrasado (accepted depois de ready) também não.
+  const eventos = p.historico.length;
+  expect((await andamento(p1.numero, { status: 'accepted', at: agora(), items: itens, delivery_fee: '7.00' })).status).toBe(200);
+  expect((await obter(p1.id)).historico).toHaveLength(eventos);
+  expect((await andamento(p1.numero, { status: 'ready', at: agora() })).status).toBe(200);
+  expect((await andamento(p1.numero, { status: 'accepted', at: agora() })).status).toBe(200);
+  expect((await obter(p1.id)).situacao).toBe('PRONTO');
+
+  // O cliente vê o andamento e a troca pelo link.
+  const acompanhar = await pedir('GET', `/loja/pedido/${p.codigoAcompanhamento}`);
+  expect(acompanhar.j).toMatchObject({ situacao: 'PRONTO', totais: { totalCentavos: 4580, taxaCentavos: 700 } });
+  expect(acompanhar.j.itens).toHaveLength(2);
+
+  // Tela: aviso e nenhum botão de mexer.
+  await page.setViewportSize({ width: 1400, height: 1000 });
+  await entrar(page, emp.adminEmail, emp.adminSenha);
+  await page.getByRole('link', { name: 'Pedidos' }).click();
+  await page.getByTestId('linha-pedido').filter({ hasText: `nº ${p1.numero}` }).click();
+  const detalhe = page.getByTestId('detalhe-pedido');
+  await expect(detalhe.getByTestId('pedido-no-caixa')).toBeVisible();
+  await expect(detalhe.getByRole('button', { name: 'Cancelar' })).toHaveCount(0);
+  await expect(detalhe.getByRole('button', { name: 'Propor alteração' })).toHaveCount(0);
+  await expect(detalhe.getByRole('cell', { name: 'Novalgina 1 g' })).toBeVisible();
+
+  // Concluído no caixa; o cancelamento que chega depois é ignorado.
+  expect((await andamento(p1.numero, { status: 'completed', at: agora() })).status).toBe(200);
+  expect((await andamento(p1.numero, { status: 'cancelled', at: agora(), reason: 'tarde demais' })).status).toBe(200);
+  expect((await obter(p1.id)).situacao).toBe('CONCLUIDO');
+});

@@ -1,4 +1,5 @@
-import { ROTULO_PAGAMENTO, type ColunasCatalogo, type EnderecoPedido, type FormaPagamento, type ItemConferido, type ModalidadeEntrega } from './pedidos';
+import { formatarCentavos, MAX_ITENS_CARRINHO, quantidadeValida, ROTULO_PAGAMENTO, type ColunasCatalogo, type EnderecoPedido, type FormaPagamento, type ItemConferido, type ModalidadeEntrega, type SituacaoPedido } from './pedidos';
+import { LIMITE_MOTIVO_CANCELAMENTO, situacaoFinal } from './pedidos-painel';
 import type { Registro } from './etiquetas/tipos';
 import { normalizarCnpj, validarCnpj } from './cnpj';
 
@@ -321,8 +322,8 @@ export function enderecoEmTexto(e: EnderecoPedido): string {
   return [[rua, e.complemento].filter(Boolean).join(', '), e.bairro, cidade].filter(Boolean).join(' - ');
 }
 
-/** Taxa, desconto e forma de pagamento não têm campo no contrato: vão no `note`. */
-export function notaDoPedido(p: { observacao: string; pagamento: string; trocoParaCentavos: number | null; taxaCentavos: number; descontoCentavos: number }): string {
+/** Taxa, desconto, forma de pagamento e observação por produto não têm campo no contrato: vão no `note`. */
+export function notaDoPedido(p: { observacao: string; pagamento: string; trocoParaCentavos: number | null; taxaCentavos: number; descontoCentavos: number; itens?: ItemConferido[] }): string {
   const reais = (c: number) => `R$ ${decimalDosCentavos(c).replace('.', ',')}`;
   const pagamento = ROTULO_PAGAMENTO[p.pagamento as FormaPagamento] ?? p.pagamento;
   return [
@@ -330,6 +331,7 @@ export function notaDoPedido(p: { observacao: string; pagamento: string; trocoPa
     `Pagamento: ${pagamento}${p.pagamento === 'DINHEIRO' && p.trocoParaCentavos ? `, troco para ${reais(p.trocoParaCentavos)}` : ''}`,
     p.taxaCentavos ? `Taxa de entrega ${reais(p.taxaCentavos)}` : '',
     p.descontoCentavos ? `Desconto ${reais(p.descontoCentavos)}` : '',
+    ...(p.itens ?? []).filter((i) => i.observacao?.trim()).map((i) => `Obs. ${i.nome}: ${i.observacao!.trim()}`),
   ]
     .filter(Boolean)
     .join('; ');
@@ -573,4 +575,133 @@ export function problemaNaTaxaFarmaerp(c: unknown): string | null {
   if (o.scheduled_for != null && (typeof o.scheduled_for !== 'string' || o.scheduled_for.length > 40 || Number.isNaN(new Date(o.scheduled_for).getTime()))) return 'INVALID_SCHEDULED_FOR';
   if (o.mode === 'scheduled' && !o.scheduled_for) return 'INVALID_SCHEDULED_FOR';
   return null;
+}
+
+// Andamento do pedido (FarmaERP → Flow) -------------------------------------------------------
+
+/**
+ * Pedido tratado no caixa do FarmaERP: desceu para lá (criado depois da primeira busca) e a filial já
+ * manda o andamento (`desde` só existe depois da primeira chamada de `POST /orders/{id}/status`).
+ * Recusado pelo FarmaERP não tem orçamento no caixa: segue com a loja.
+ */
+export function pedidoNoCaixaFarmaerp(desde: Date | string | null, p: { criadoEm: Date | string; erpResultado: string | null }): boolean {
+  if (!desde) return false;
+  return new Date(p.criadoEm).getTime() >= new Date(desde).getTime() && p.erpResultado !== 'rejected';
+}
+
+export const MENSAGEM_PEDIDO_NO_CAIXA = 'Este pedido é tratado no caixa do FarmaERP: aceite, troca e cancelamento são feitos lá, e o cliente acompanha o andamento pelo link.';
+export const MENSAGEM_ENTREGA_NO_CAIXA = 'Este pedido é tratado no caixa do FarmaERP: a entrega sai de lá e aparece em Pedidos do ERP.';
+export const AUTOR_CAIXA_FARMAERP = 'Caixa do FarmaERP';
+
+export const STATUS_PEDIDO_FARMAERP = ['accepted', 'ready', 'completed', 'cancelled'] as const;
+export type StatusPedidoFarmaerp = (typeof STATUS_PEDIDO_FARMAERP)[number];
+
+export const SITUACAO_DO_STATUS_PEDIDO: Record<StatusPedidoFarmaerp, SituacaoPedido> = { accepted: 'EM_SEPARACAO', ready: 'PRONTO', completed: 'CONCLUIDO', cancelled: 'CANCELADO' };
+
+const ORDEM_SITUACAO: Record<SituacaoPedido, number> = { NOVO: 0, EM_SEPARACAO: 1, PRONTO: 2, CONCLUIDO: 3, CANCELADO: 3 };
+
+/**
+ * O caixa pode pular etapas (vendeu no balcão direto do recebido). Situação igual ou anterior e
+ * pedido já terminado (o cliente cancelou ou confirmou) não mudam nada: o aviso atrasado é aceito e ignorado.
+ */
+export function situacaoMudaPeloCaixa(de: SituacaoPedido, para: SituacaoPedido): boolean {
+  if (situacaoFinal(de)) return false;
+  if (para === 'CANCELADO') return true;
+  return ORDEM_SITUACAO[para] > ORDEM_SITUACAO[de];
+}
+
+export interface ItemPedidoCaixa {
+  codigo: string;
+  codigoBarras: string | null;
+  nome: string;
+  quantidade: number;
+  precoCentavos: number;
+  unidade: string | null;
+}
+
+export interface AndamentoPedidoFarmaerp {
+  status: StatusPedidoFarmaerp;
+  em: Date;
+  motivo: string | null;
+  itens: ItemPedidoCaixa[] | null;
+  taxaCentavos: number | null;
+  descontoCentavos: number | null;
+}
+
+const textoAte = (v: unknown, max: number): string | null | undefined => {
+  if (v == null) return null;
+  if (typeof v !== 'string' || v.trim().length > max) return undefined;
+  return v.trim() || null;
+};
+
+/** `POST /erp/v1/orders/{id}/status`: o andamento conferido ou o código do erro. `at` no futuro vale agora. */
+export function lerAndamentoDoPedidoFarmaerp(c: unknown, agora: Date): AndamentoPedidoFarmaerp | { erro: string } {
+  const o = c as { status?: unknown; at?: unknown; reason?: unknown; items?: unknown; delivery_fee?: unknown; discount?: unknown } | null;
+  if (!o || typeof o !== 'object' || Array.isArray(o)) return { erro: 'INVALID_BODY' };
+  if (!STATUS_PEDIDO_FARMAERP.includes(o.status as StatusPedidoFarmaerp)) return { erro: 'INVALID_STATUS' };
+  if (typeof o.at !== 'string' || o.at.length > 40 || Number.isNaN(new Date(o.at).getTime())) return { erro: 'INVALID_AT' };
+  const motivo = textoAte(o.reason, LIMITE_MOTIVO_CANCELAMENTO);
+  if (motivo === undefined) return { erro: 'INVALID_REASON' };
+  let itens: ItemPedidoCaixa[] | null = null;
+  if (o.items != null) {
+    if (!Array.isArray(o.items) || o.items.length === 0 || o.items.length > MAX_ITENS_CARRINHO) return { erro: 'INVALID_ITEMS' };
+    itens = [];
+    for (const bruto of o.items) {
+      const i = bruto as { product_code?: unknown; barcode?: unknown; name?: unknown; quantity?: unknown; unit_price?: unknown; unit?: unknown } | null;
+      if (!i || typeof i !== 'object') return { erro: 'INVALID_ITEMS' };
+      const codigo = textoAte(i.product_code, 60);
+      const barras = textoAte(i.barcode, 60);
+      const nome = textoAte(i.name, 120);
+      const unidade = textoAte(i.unit, 10);
+      if (codigo === undefined || barras === undefined || unidade === undefined || !nome || !(codigo || barras)) return { erro: 'INVALID_ITEMS' };
+      const quantidade = typeof i.quantity === 'string' && /^\d{1,3}(\.0+)?$/.test(i.quantity.trim()) ? Number(i.quantity) : i.quantity;
+      const preco = typeof i.unit_price === 'number' ? centavosDoDecimal(String(i.unit_price)) : centavosDoDecimal(i.unit_price);
+      if (!quantidadeValida(quantidade) || preco === null) return { erro: 'INVALID_ITEMS' };
+      itens.push({ codigo: (codigo || barras)!, codigoBarras: barras, nome, quantidade: quantidade as number, precoCentavos: preco, unidade });
+    }
+    if (new Set(itens.map((i) => i.codigo)).size !== itens.length) return { erro: 'INVALID_ITEMS' };
+  }
+  const dinheiro = (v: unknown): number | null | undefined => (v == null ? null : typeof v === 'number' ? (centavosDoDecimal(String(v)) ?? undefined) : (centavosDoDecimal(v) ?? undefined));
+  const taxa = dinheiro(o.delivery_fee);
+  if (taxa === undefined) return { erro: 'INVALID_FEE' };
+  const desconto = dinheiro(o.discount);
+  if (desconto === undefined) return { erro: 'INVALID_DISCOUNT' };
+  const em = new Date(o.at);
+  return { status: o.status as StatusPedidoFarmaerp, em: em.getTime() > agora.getTime() ? agora : em, motivo, itens, taxaCentavos: taxa, descontoCentavos: desconto };
+}
+
+/** Itens trocados no caixa no formato do pedido; a observação do cliente e a resposta ficam no produto que continua. */
+export function itensDoCaixa(novos: ItemPedidoCaixa[], antigos: ItemConferido[]): ItemConferido[] {
+  return novos.map((n) => {
+    const a = antigos.find((x) => x.codigo === n.codigo || (!!n.codigoBarras && x.codigoBarras === n.codigoBarras));
+    const unidade = n.unidade ?? a?.unidade;
+    const barras = n.codigoBarras ?? a?.codigoBarras;
+    return {
+      codigo: a?.codigo ?? n.codigo,
+      nome: n.nome,
+      quantidade: n.quantidade,
+      precoCentavos: n.precoCentavos,
+      ...(unidade ? { unidade } : {}),
+      ...(barras ? { codigoBarras: barras } : {}),
+      ...(a?.observacao ? { observacao: a.observacao } : {}),
+      ...(a?.resposta ? { resposta: a.resposta } : {}),
+    };
+  });
+}
+
+/** O que mudou nos produtos e valores, em frases curtas para o histórico. */
+export function mudancasDoCaixa(antes: { itens: ItemConferido[]; taxaCentavos: number; descontoCentavos: number }, depois: { itens: ItemConferido[]; taxaCentavos: number; descontoCentavos: number }): string[] {
+  const r: string[] = [];
+  for (const a of antes.itens) {
+    const d = depois.itens.find((x) => x.codigo === a.codigo);
+    if (!d) r.push(`tirou ${a.nome}`);
+    else {
+      if (d.quantidade !== a.quantidade) r.push(`${d.nome}: ${a.quantidade} → ${d.quantidade}`);
+      if (d.precoCentavos !== a.precoCentavos) r.push(`preço de ${d.nome}: ${formatarCentavos(a.precoCentavos)} → ${formatarCentavos(d.precoCentavos)}`);
+    }
+  }
+  for (const d of depois.itens) if (!antes.itens.some((a) => a.codigo === d.codigo)) r.push(`incluiu ${d.nome} (${d.quantidade})`);
+  if (antes.taxaCentavos !== depois.taxaCentavos) r.push(`taxa de entrega: ${formatarCentavos(antes.taxaCentavos)} → ${formatarCentavos(depois.taxaCentavos)}`);
+  if (antes.descontoCentavos !== depois.descontoCentavos) r.push(`desconto: ${formatarCentavos(antes.descontoCentavos)} → ${formatarCentavos(depois.descontoCentavos)}`);
+  return r;
 }
