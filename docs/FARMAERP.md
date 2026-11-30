@@ -76,6 +76,8 @@ status, empresa e horário. O bloco do FarmaERP na tela mostra as últimas.
 | `POST /deliveries/{id do Flow}/cancel` | `200`, inclusive para entrega que já estava cancelada. Entrega já feita: `409 ALREADY_DELIVERED`. |
 | `GET /orders?status=pending` | `{ "orders": [...] }`: até 100 pedidos, dos mais antigos para os mais novos. |
 | `POST /orders/{id}/ack` | Corpo `{ "quote_code": "F000123", "result": "created" }`. Responde `200 {}`; o ack repetido também. |
+| `POST /deliveries/{id do Flow}/status` | Versão 2. Corpo `{ "status": "accepted" \| "finished", "at": "ISO" }`. Responde `200 {}`, também repetido. Entrega desconhecida: `404 NOT_FOUND`. |
+| `POST /delivery-fee` | Versão 2. Corpo `{ "total", "payment_type", "mode", "address", "scheduled_for" }`. Responde `200 { "fee": "7.50" }`, ou `422 FEE_UNAVAILABLE` quando não dá para calcular (o caixa digita). |
 
 ### Entregas
 
@@ -118,7 +120,32 @@ O ack `cancelled` confirma o cancelamento; os outros resultados confirmam o pedi
 resultado aparecem no detalhe do pedido. Uma mudança nos itens depois do ack não tem como ser
 avisada, porque o contrato não tem esse status.
 
-### Produtos da loja (proposta do Flow, falta o FarmaERP implementar)
+### Andamento da venda (versão 2)
+
+- **`accepted`:** a nota da venda foi autorizada e a entrega pode sair. Grava `nota_autorizada_em`.
+- **`finished`:** o caixa recebeu o retorno do entregador e baixou a entrega. Grava `baixada_em`.
+- **Ordem:** `finished` pode chegar sem `accepted`. Depois dele, um `accepted` não muda nada.
+- **Onde aparece:** em Pedidos do ERP ("Nota autorizada", "Baixada no caixa") e no histórico da chamada, se já houver uma. Nenhum dos dois mexe na chamada nem no entregador.
+- **Hora:** vale a hora mandada pelo FarmaERP, mas nunca no futuro.
+
+### Taxa de entrega para o caixa (versão 2)
+
+O `mode` vira a forma de entrega da loja (Pedidos › Configuração):
+
+| `mode` | Forma de entrega |
+| --- | --- |
+| `normal` | Entrega |
+| `express` | Expressa |
+| `scheduled` | Agendada |
+
+- **Forma ligada:** vale o valor dela. Com "Cobrar a entrega pela distância", a taxa é a da base até o endereço mais esse valor. Sem achar o endereço no mapa, vale o valor de "quando não der para medir".
+- **Forma desligada, ou sem configuração da loja:** vale a taxa de uma Entrega da base até o endereço (aba Taxas de entrega).
+- **Sem base ou sem achar o endereço:** `422 FEE_UNAVAILABLE`, e o caixa digita a taxa.
+- **Ainda sem efeito:** `total` e `payment_type` são conferidos, mas o Flow ainda não tem regra por valor da venda nem por forma de pagamento.
+
+### Produtos da loja
+
+No ar na homologação do FarmaERP (seção 6 do contrato deles).
 
 A loja dos Pedidos (link do cliente e venda pelo aplicativo) pode tirar os produtos do FarmaERP em
 vez de uma consulta SQL: em Pedidos › Configuração, **Fonte dos produtos = FarmaERP (API)**. A opção
@@ -167,9 +194,20 @@ têm campo de propósito.
 O mesmo `next_cursor` duas vezes é tratado como erro. O Flow não segue redirecionamento, e o endereço
 precisa ser HTTPS público, como no webhook.
 
-**Quando falha** (404, assinatura recusada, JSON fora do formato, demora), a loja continua com a
-última lista boa até a validade da cópia, e a tela mostra o motivo. O 404 aparece como "O FarmaERP
-ainda não tem a rota de produtos".
+**A lista é a fotografia da loja:** a cópia só é trocada depois que todas as páginas chegaram sem
+erro, e o produto que deixa de vir sai da loja. Os campos opcionais podem faltar. Sem `category`,
+quando outros têm, o produto vai para a aba "Outros".
+
+**Quando falha:** a loja continua com a última lista boa até a validade da cópia, e a tela mostra o
+motivo pelo código do erro:
+
+| Resposta | Frase na tela |
+| --- | --- |
+| `401 FA674` | Assinatura recusada: conferir a chave e o relógio do servidor. |
+| `404 FA006` | O FarmaERP não conhece a filial: conferir o ID. |
+| `404` sem código | O FarmaERP ainda não tem a rota de produtos. |
+| `422 FA005` | Erro do Flow. Também vai para o log. |
+| `429`, `5xx`, demora | O Flow tenta de novo na próxima atualização. |
 
 ## Webhook
 

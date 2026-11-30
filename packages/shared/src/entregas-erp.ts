@@ -202,7 +202,13 @@ export interface PedidoErpResumo {
   /** CONSULTA ou FARMAERP. */
   origem?: 'CONSULTA' | 'FARMAERP';
   /** FarmaERP: a venda (itens só para a empresa) e se foi cancelada lá. */
-  farmaerp?: import('./farmaerp').VendaFarmaerp & { cancelada: boolean };
+  farmaerp?: import('./farmaerp').VendaFarmaerp & {
+    cancelada: boolean;
+    /** Versão 2: a nota da venda foi autorizada (a entrega pode sair). */
+    notaAutorizadaEm?: string | null;
+    /** Versão 2: o caixa baixou a entrega. */
+    baixadaEm?: string | null;
+  };
 }
 
 /** Para abrir a chamada à mão: o lado do cliente sem ponto vem com lat e lon 0; sem base da empresa, nulo. */

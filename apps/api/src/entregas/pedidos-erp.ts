@@ -126,7 +126,7 @@ export class PedidosErpService implements OnApplicationBootstrap, OnModuleDestro
           chamada: ch ? { id: ch.id, numero: ch.numero, situacao: ch.situacao as SituacaoChamada } : null,
           criadoEm: l.criadoEm.toISOString(),
           origem: l.origem as 'CONSULTA' | 'FARMAERP',
-          ...(d.farmaerp ? { farmaerp: { ...d.farmaerp, cancelada: !!l.canceladoEm } } : {}),
+          ...(d.farmaerp ? { farmaerp: { ...d.farmaerp, cancelada: !!l.canceladoEm, notaAutorizadaEm: l.notaAutorizadaEm?.toISOString() ?? null, baixadaEm: l.baixadaEm?.toISOString() ?? null } } : {}),
         };
       }),
     };

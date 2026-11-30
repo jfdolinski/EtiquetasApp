@@ -91,6 +91,7 @@ export function PedidosErp({ config, mapa, abrirChamada }: { config: ConfigEntre
                       </details>
                     )}
                     {x.farmaerp?.cancelada && <Selo cor="cinza">Venda cancelada</Selo>}
+                    {x.farmaerp?.baixadaEm ? <Selo cor="verde">Baixada no caixa</Selo> : x.farmaerp?.notaAutorizadaEm ? <Selo cor="verde">Nota autorizada</Selo> : null}
                   </td>
                   <td className="whitespace-nowrap px-4 py-2.5">{ROTULO_TIPO_CHAMADA[x.tipo]}</td>
                   <td className="px-4 py-2.5">{x.cliente || '—'}</td>

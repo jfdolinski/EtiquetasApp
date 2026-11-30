@@ -1,4 +1,4 @@
-import { ROTULO_PAGAMENTO, type ColunasCatalogo, type EnderecoPedido, type FormaPagamento, type ItemConferido } from './pedidos';
+import { ROTULO_PAGAMENTO, type ColunasCatalogo, type EnderecoPedido, type FormaPagamento, type ItemConferido, type ModalidadeEntrega } from './pedidos';
 import type { Registro } from './etiquetas/tipos';
 import { normalizarCnpj, validarCnpj } from './cnpj';
 
@@ -376,9 +376,64 @@ export function paginaDeProdutosFarmaerp(json: unknown): { registros: Registro[]
   return { registros, proximo: typeof o.next_cursor === 'string' && o.next_cursor ? o.next_cursor : null };
 }
 
-/** Frase para a tela quando o FarmaERP não entrega a lista. */
-export function erroDosProdutosFarmaerp(status: number): string {
+/**
+ * Frase para a tela quando o FarmaERP não entrega a lista. `code` é o do corpo do erro (FA674 assinatura,
+ * FA006 filial, FA005 parâmetro); 404 sem o FA006 é a rota que ainda não existe lá.
+ */
+export function erroDosProdutosFarmaerp(status: number, code: string | null = null): string {
+  const c = code ? ` (${code})` : '';
+  if (status === 401 || status === 403) return `O FarmaERP recusou a assinatura do Flow${c}: confira se a chave cadastrada lá é a atual (Entregas › Integração) e se o relógio do servidor está certo.`;
+  if (status === 404 && code === 'FA006') return `O FarmaERP não conhece esta filial${c}: confira o ID da filial em Entregas › Integração.`;
   if (status === 404) return 'O FarmaERP ainda não tem a rota de produtos (GET /integrations/flow/branches/{filial}/products). Peça ao FarmaERP para ativá-la.';
-  if (status === 401 || status === 403) return 'O FarmaERP recusou a assinatura do Flow: confira se a chave cadastrada lá é a atual.';
-  return `O FarmaERP respondeu ${status} ao pedir a lista de produtos.`;
+  if (status === 422) return `O FarmaERP recusou o pedido da lista${c}: é erro do Flow, já registrado.`;
+  if (status === 429 || status >= 500) return `O FarmaERP está ocupado ou fora do ar (${status}): tento de novo na próxima atualização.`;
+  return `O FarmaERP respondeu ${status}${c} ao pedir a lista de produtos.`;
+}
+
+/** Aba das lojas para quem vem sem categoria, quando os outros têm. */
+export const CATEGORIA_GERAL_FARMAERP = 'Outros';
+
+/** Sem categoria vai para a aba geral; se nenhum tem, fica como veio (a loja não mostra abas). */
+export function comCategoriaGeral(registros: Registro[]): Registro[] {
+  if (!registros.some((x) => x.categoria)) return registros;
+  return registros.map((x) => (x.categoria ? x : { ...x, categoria: CATEGORIA_GERAL_FARMAERP }));
+}
+
+// Versão 2: andamento da venda e taxa de entrega (FarmaERP → Flow) ---------------------------
+
+export const STATUS_ANDAMENTO_FARMAERP = ['accepted', 'finished'] as const;
+export type StatusAndamentoFarmaerp = (typeof STATUS_ANDAMENTO_FARMAERP)[number];
+
+/** `{ status: accepted | finished, at: ISO }`: código do erro ou null. */
+export function problemaNoAndamentoFarmaerp(c: unknown): string | null {
+  const o = c as { status?: unknown; at?: unknown } | null;
+  if (!o || typeof o !== 'object') return 'INVALID_BODY';
+  if (!STATUS_ANDAMENTO_FARMAERP.includes(o.status as StatusAndamentoFarmaerp)) return 'INVALID_STATUS';
+  if (typeof o.at !== 'string' || o.at.length > 40 || Number.isNaN(new Date(o.at).getTime())) return 'INVALID_AT';
+  return null;
+}
+
+/** Modo da venda no FarmaERP → forma de entrega dos Pedidos do Flow. */
+export const MODALIDADE_DO_MODO_FARMAERP: Record<'normal' | 'express' | 'scheduled', ModalidadeEntrega> = { normal: 'ENTREGA', express: 'EXPRESSA', scheduled: 'AGENDADA' };
+
+export interface PedidoTaxaFarmaerp {
+  total: string;
+  payment_type: 'cash' | 'term';
+  mode: 'normal' | 'express' | 'scheduled';
+  address: string;
+  scheduled_for?: string | null;
+}
+
+/** `POST /erp/v1/delivery-fee`: código do erro ou null. */
+export function problemaNaTaxaFarmaerp(c: unknown): string | null {
+  const o = c as Partial<PedidoTaxaFarmaerp> | null;
+  if (!o || typeof o !== 'object') return 'INVALID_BODY';
+  if (!decimalValido(o.total)) return 'INVALID_TOTAL';
+  if (o.payment_type !== 'cash' && o.payment_type !== 'term') return 'INVALID_PAYMENT_TYPE';
+  if (!o.mode || !(o.mode in MODALIDADE_DO_MODO_FARMAERP)) return 'INVALID_MODE';
+  const endereco = textoOuVazio(o.address);
+  if (endereco.length < 5 || endereco.length > 300) return 'INVALID_ADDRESS';
+  if (o.scheduled_for != null && (typeof o.scheduled_for !== 'string' || o.scheduled_for.length > 40 || Number.isNaN(new Date(o.scheduled_for).getTime()))) return 'INVALID_SCHEDULED_FOR';
+  if (o.mode === 'scheduled' && !o.scheduled_for) return 'INVALID_SCHEDULED_FOR';
+  return null;
 }

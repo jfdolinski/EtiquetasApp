@@ -10,6 +10,15 @@ import {
   PREFIXO_CHAVE_FARMAERP,
   problemaNaConfigFarmaerp,
   problemaNaEntregaFarmaerp,
+  problemaNaTaxaFarmaerp,
+  problemaNoAndamentoFarmaerp,
+  MODALIDADE_DO_MODO_FARMAERP,
+  CONFIG_PEDIDOS_PADRAO,
+  cobraPorDistancia,
+  decimalDosCentavos,
+  type ConfigPedidos,
+  type PedidoTaxaFarmaerp,
+  type StatusAndamentoFarmaerp,
   problemaNoWebhook,
   RESULTADOS_ACK,
   statusDoAck,
@@ -224,6 +233,52 @@ export class FarmaerpService implements OnApplicationBootstrap, OnModuleDestroy 
     await this.prisma.pedidoErpEntrega.update({ where: { id: l.id }, data: { canceladoEm: new Date(), mensagem: `${motivo}.`, ...(l.situacao === 'PENDENTE' ? { situacao: 'IGNORADO' } : {}) } });
     await this.auditoria.registrar({ empresaId: loja.empresaId, usuarioId: null, acao: 'farmaerp.entrega.cancelar', entidade: 'PedidoErpEntrega', entidadeId: l.id, detalhes: { codigo: l.codigo } });
     return { id: l.codigo };
+  }
+
+  /**
+   * Versão 2: `accepted` (nota autorizada, a entrega pode sair) e `finished` (o caixa baixou a entrega).
+   * Idempotente; `accepted` depois de `finished` não muda nada. Fica na linha e no histórico da chamada.
+   */
+  async andamento(loja: LojaFarmaerp, id: string, corpo: unknown): Promise<Record<string, never>> {
+    const problema = problemaNoAndamentoFarmaerp(corpo);
+    if (problema) throw erroErp(422, problema);
+    const { status, at } = corpo as { status: StatusAndamentoFarmaerp; at: string };
+    const l = await this.prisma.pedidoErpEntrega.findFirst({ where: { empresaId: loja.empresaId, codigo: id, origem: 'FARMAERP' }, select: { id: true, codigo: true, chamadaId: true } });
+    if (!l) throw erroErp(404, 'NOT_FOUND');
+    // A hora que o FarmaERP mandou, mas nunca no futuro (relógio adiantado lá).
+    const em = new Date(Math.min(new Date(at).getTime(), Date.now()));
+    const { count } =
+      status === 'accepted'
+        ? await this.prisma.pedidoErpEntrega.updateMany({ where: { id: l.id, notaAutorizadaEm: null, baixadaEm: null }, data: { notaAutorizadaEm: em } })
+        : await this.prisma.pedidoErpEntrega.updateMany({ where: { id: l.id, baixadaEm: null }, data: { baixadaEm: em } });
+    if (count && l.chamadaId) {
+      await this.anotarNaChamada(l.chamadaId, status === 'accepted' ? `Nota da venda da entrega ${l.codigo} autorizada no FarmaERP: pode sair.` : `Entrega ${l.codigo} baixada no caixa do FarmaERP.`);
+    }
+    return {};
+  }
+
+  /**
+   * Versão 2: taxa de entrega para o caixa, pelas regras da loja (Pedidos › Configuração). O modo vira a
+   * forma de entrega (normal = Entrega, express = Expressa, scheduled = Agendada): ligada, vale o valor
+   * dela, e com "cobrar pela distância" a taxa da base até o endereço + esse valor. Forma desligada ou
+   * sem configuração da loja: a taxa de uma Entrega da base até o endereço (aba Taxas de entrega).
+   * Sem dar para medir, 422 FEE_UNAVAILABLE (o caixa digita a taxa). `total` e `payment_type` ainda não
+   * mudam nada: o Flow não tem regra por valor ou forma de pagamento.
+   */
+  async taxaDeEntrega(loja: LojaFarmaerp, corpo: unknown): Promise<{ fee: string }> {
+    const problema = problemaNaTaxaFarmaerp(corpo);
+    if (problema) throw erroErp(422, problema);
+    const p = corpo as PedidoTaxaFarmaerp;
+    const modalidade = MODALIDADE_DO_MODO_FARMAERP[p.mode];
+    const c = await this.prisma.configuracaoPedidos.findUnique({ where: { empresaId: loja.empresaId }, select: { config: true } });
+    const cfg: ConfigPedidos | null = c ? { ...CONFIG_PEDIDOS_PADRAO, ...(c.config as unknown as ConfigPedidos) } : null;
+    const forma = cfg?.modalidades[modalidade];
+    if (cfg && forma?.ativa && !cobraPorDistancia(cfg.taxaPorDistancia, modalidade)) return { fee: decimalDosCentavos(forma.precoCentavos) };
+    const ponto = await this.pedidosErp.geocodificar(p.address.trim());
+    const distancia = ponto ? await this.chamadas.taxaAtePonto(loja.empresaId, ponto, p.address.trim()) : null;
+    if (cfg && forma?.ativa) return { fee: decimalDosCentavos((distancia?.taxaCentavos ?? cfg.taxaPorDistancia!.semPontoCentavos) + forma.precoCentavos) };
+    if (!distancia) throw erroErp(422, 'FEE_UNAVAILABLE');
+    return { fee: decimalDosCentavos(distancia.taxaCentavos) };
   }
 
   private async anotarNaChamada(chamadaId: string, texto: string) {

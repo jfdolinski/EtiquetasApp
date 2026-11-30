@@ -137,6 +137,18 @@ export class ErpV1Controller {
     return this.servico.cancelarEntrega(loja, id);
   }
 
+  @Post('deliveries/:id/status')
+  @HttpCode(200)
+  andamento(@LojaAtual() loja: LojaFarmaerp, @Param('id') id: string, @Body() corpo: unknown): Promise<Record<string, never>> {
+    return this.servico.andamento(loja, id, corpo);
+  }
+
+  @Post('delivery-fee')
+  @HttpCode(200)
+  taxa(@LojaAtual() loja: LojaFarmaerp, @Body() corpo: unknown): Promise<{ fee: string }> {
+    return this.servico.taxaDeEntrega(loja, corpo);
+  }
+
   @Get('orders')
   pedidos(@LojaAtual() loja: LojaFarmaerp, @Query('status') status: string): Promise<{ orders: PedidoFarmaerp[] }> {
     if (status !== 'pending') throw erroErp(422, 'INVALID_STATUS');

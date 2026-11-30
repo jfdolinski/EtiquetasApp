@@ -367,12 +367,20 @@ export class ChamadasService implements OnApplicationBootstrap, OnModuleDestroy 
       }
     }
     if (!ponto) return semMedir;
+    const t = await this.taxaAtePonto(empresaId, ponto, textoEndereco(e));
+    return t ? { medida, ...t } : semMedir;
+  }
+
+  /** Taxa de uma Entrega da base até o ponto (a mesma conta da prévia); nula sem base ou recusada. */
+  async taxaAtePonto(empresaId: string, ponto: { lat: number; lon: number }, endereco: string): Promise<{ metros: number; taxaCentavos: number } | null> {
+    const { base } = await this.empresas.config(empresaId);
+    if (!base) return null;
     const vazio = { contato: '', telefone: '', instrucoes: '' };
     try {
-      const p = await this.previa(empresaId, { tipo: 'ENTREGA', origem: { lat: base.lat, lon: base.lon, endereco: base.endereco.trim().length >= 5 ? base.endereco : 'Base da empresa', ...vazio }, destino: { ...ponto, endereco: textoEndereco(e).slice(0, 300), ...vazio }, serieEsperada: null, observacao: '' });
-      return { medida, metros: p.metros, taxaCentavos: p.taxaCentavos };
+      const p = await this.previa(empresaId, { tipo: 'ENTREGA', origem: { lat: base.lat, lon: base.lon, endereco: base.endereco.trim().length >= 5 ? base.endereco : 'Base da empresa', ...vazio }, destino: { ...ponto, endereco: (endereco.trim().length >= 5 ? endereco : 'Endereço do cliente').slice(0, 300), ...vazio }, serieEsperada: null, observacao: '' });
+      return { metros: p.metros, taxaCentavos: p.taxaCentavos };
     } catch {
-      return semMedir;
+      return null;
     }
   }
 

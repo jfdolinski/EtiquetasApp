@@ -484,6 +484,108 @@ test('Pedidos: produtos lidos da API do FarmaERP, assinados, em páginas, e a lo
   }
 });
 
+test('Pedidos: a lista do FarmaERP é a fotografia da loja; falha mantém a anterior e o motivo aparece', async () => {
+  test.setTimeout(90_000);
+  type Resposta = { status: number; corpo: unknown } | ((url: string) => { status: number; corpo: unknown });
+  let resposta: Resposta = { status: 200, corpo: { products: [], next_cursor: null } };
+  const servidor: Server = createServer((req, res) => {
+    const r = typeof resposta === 'function' ? resposta(req.url ?? '') : resposta;
+    res.writeHead(r.status, { 'Content-Type': 'application/json' }).end(JSON.stringify(r.corpo));
+  });
+  await new Promise<void>((ok) => servidor.listen(PORTA, ok));
+  try {
+    const { emp } = await lojaFarmaerp();
+    expect((await pedir('PUT', '/entregas/farmaerp', { token: emp.adminToken, corpo: { filialId: randomUUID(), apiUrl: 'https://erp.exemplo.com.br', chamarAutomatico: true } })).status).toBe(200);
+    await sql(`UPDATE integracoes_farmaerp SET api_url = $2 WHERE empresa_id = $1`, [emp.id, `http://localhost:${PORTA}`]);
+    await sql(`UPDATE empresas SET horario_funcionamento = $2 WHERE id = $1`, [emp.id, JSON.stringify(SEMPRE_ABERTA)]);
+    const config = { colunaCodigo: 'codigo', colunaNome: 'nome', colunaPreco: 'preco', colunaPrecoDe: 'preco_de', colunaUnidade: 'unidade', colunaCategoria: 'categoria', colunaEstoque: 'estoque', colunaCodigoBarras: 'codigo_barras', comFotos: false, pedidoMinimoCentavos: null, modalidades: { ENTREGA: { ativa: true, precoCentavos: 500 }, AGENDADA: { ativa: false, precoCentavos: 0 }, EXPRESSA: { ativa: false, precoCentavos: 0 }, RETIRADA: { ativa: false, precoCentavos: 0 } }, mensagem: '', enderecoRetirada: '', agendamento: { dias: 3, duracaoMinutos: 120 }, impressoraFolhaId: null };
+    await sql(`INSERT INTO configuracoes_pedidos (id, empresa_id, ativo, fonte, codigo_link, config, validade_minutos, atualizado_em) VALUES ($1, $2, true, 'FARMAERP', $3, $4, 120, now())`, [randomUUID(), emp.id, randomUUID().slice(0, 12), JSON.stringify(config)]);
+    const atualizar = () => pedir('POST', '/pedidos/configuracao/atualizar', { token: emp.adminToken });
+    const codigos = async () => ((await sql(`SELECT itens FROM configuracoes_pedidos WHERE empresa_id = $1`, [emp.id]))[0].itens as { codigo: string; categoria?: string }[]);
+
+    // Duas páginas; opcionais ausentes; sem categoria vai para "Outros".
+    resposta = (url) =>
+      url.includes('cursor=')
+        ? { status: 200, corpo: { products: [{ code: '3', name: 'Soro', price: '5.00', stock: '2' }], next_cursor: null } }
+        : { status: 200, corpo: { products: [{ code: '1', name: 'Dipirona', price: '12.90', stock: '33', category: 'Medicamentos' }, { code: '2', name: 'Gaze', price: '3.50', stock: '-1' }], next_cursor: 'Mw' } };
+    expect((await atualizar()).j).toMatchObject({ erro: null, quantidadeItens: 2 });
+    expect(await codigos()).toEqual([expect.objectContaining({ codigo: '1', categoria: 'Medicamentos' }), expect.objectContaining({ codigo: '3', categoria: 'Outros' })]);
+
+    // A segunda página falha: nada muda e o motivo fica na tela.
+    resposta = (url) => (url.includes('cursor=') ? { status: 503, corpo: {} } : { status: 200, corpo: { products: [{ code: '1', name: 'Dipirona', price: '12.90', stock: '33' }], next_cursor: 'Mw' } });
+    expect((await atualizar()).j.erro).toMatch(/fora do ar \(503\)/);
+    expect((await codigos()).map((i) => i.codigo)).toEqual(['1', '3']);
+
+    // O produto que deixou de vir sai da loja.
+    resposta = { status: 200, corpo: { products: [{ code: '1', name: 'Dipirona', price: '11.90', stock: '30' }], next_cursor: null } };
+    expect((await atualizar()).j).toMatchObject({ erro: null, quantidadeItens: 1 });
+    expect((await codigos()).map((i) => i.codigo)).toEqual(['1']);
+
+    // Assinatura recusada e filial desconhecida: a frase de cada um, e a lista continua.
+    resposta = { status: 401, corpo: { code: 'FA674' } };
+    expect((await atualizar()).j.erro).toMatch(/recusou a assinatura do Flow \(FA674\)/);
+    resposta = { status: 404, corpo: { code: 'FA006' } };
+    expect((await atualizar()).j.erro).toMatch(/não conhece esta filial \(FA006\)/);
+    expect((await codigos()).map((i) => i.codigo)).toEqual(['1']);
+  } finally {
+    servidor.close();
+  }
+});
+
+test('FarmaERP versão 2: andamento da venda (accepted, finished) e taxa de entrega', async () => {
+  test.setTimeout(90_000);
+  const { emp, C, chave } = await lojaFarmaerp();
+  await sql(`UPDATE integracoes_farmaerp SET chamar_automatico = false WHERE empresa_id = $1`, [emp.id]);
+  await enderecoConhecido('Rua das Acacias, 20 - Centro', deslocar(C, 1500));
+  await enderecoConhecido('Rua Que Nao Existe, 1 - Lugar Nenhum', null);
+  const id = (await erp('/deliveries', { chave, metodo: 'POST', corpo: entrega('Rua das Acacias, 20 - Centro') })).j.id as string;
+  const status = (codigo: string, corpo: unknown, k = chave) => erp(`/deliveries/${codigo}/status`, { chave: k, metodo: 'POST', corpo });
+  const linha = async () => (await sql(`SELECT nota_autorizada_em, baixada_em FROM pedidos_erp_entrega WHERE empresa_id = $1 AND codigo = $2`, [emp.id, id]))[0];
+
+  // Chave errada, entrega desconhecida e corpo fora do formato.
+  expect((await status(id, { status: 'accepted', at: new Date().toISOString() }, 'flw_' + 'x'.repeat(30))).status).toBe(401);
+  expect(await status('FE-999999', { status: 'accepted', at: new Date().toISOString() })).toEqual({ status: 404, j: { code: 'NOT_FOUND' } });
+  expect(await status(id, { status: 'delivered', at: new Date().toISOString() })).toEqual({ status: 422, j: { code: 'INVALID_STATUS' } });
+
+  // finished sem accepted antes; o repetido também dá 200 e accepted depois não muda nada.
+  const baixa = '2026-11-29T14:05:00.000Z';
+  expect(await status(id, { status: 'finished', at: baixa })).toEqual({ status: 200, j: {} });
+  expect(await status(id, { status: 'finished', at: new Date().toISOString() })).toEqual({ status: 200, j: {} });
+  expect(await status(id, { status: 'accepted', at: new Date().toISOString() })).toEqual({ status: 200, j: {} });
+  expect(await linha()).toEqual({ nota_autorizada_em: null, baixada_em: new Date(baixa) });
+
+  // Outra entrega: accepted e repetido.
+  const outra = (await erp('/deliveries', { chave, metodo: 'POST', corpo: entrega('Rua das Acacias, 20 - Centro') })).j.id as string;
+  expect((await status(outra, { status: 'accepted', at: baixa })).status).toBe(200);
+  expect((await status(outra, { status: 'accepted', at: baixa })).status).toBe(200);
+  expect((await sql(`SELECT nota_autorizada_em FROM pedidos_erp_entrega WHERE empresa_id = $1 AND codigo = $2`, [emp.id, outra]))[0].nota_autorizada_em).toEqual(new Date(baixa));
+
+  // Taxa: sem configuração da loja, a taxa de uma Entrega da base até o endereço.
+  const taxa = (corpo: Record<string, unknown>) => erp('/delivery-fee', { chave, metodo: 'POST', corpo: { total: '57.80', payment_type: 'cash', mode: 'normal', address: 'Rua das Acacias, 20 - Centro', scheduled_for: null, ...corpo } });
+  const pelaDistancia = await taxa({});
+  expect(pelaDistancia.status).toBe(200);
+  expect(pelaDistancia.j.fee).toMatch(/^\d+\.\d{2}$/);
+  expect(Number(pelaDistancia.j.fee)).toBeGreaterThan(0);
+  expect((await taxa({ payment_type: 'term' })).j).toEqual(pelaDistancia.j);
+  expect(await taxa({ address: 'Rua Que Nao Existe, 1 - Lugar Nenhum' })).toEqual({ status: 422, j: { code: 'FEE_UNAVAILABLE' } });
+  expect(await taxa({ total: '57,80' })).toEqual({ status: 422, j: { code: 'INVALID_TOTAL' } });
+  expect(await taxa({ mode: 'scheduled' })).toEqual({ status: 422, j: { code: 'INVALID_SCHEDULED_FOR' } });
+  expect(await taxa({ payment_type: 'boleto' })).toEqual({ status: 422, j: { code: 'INVALID_PAYMENT_TYPE' } });
+
+  // Com a loja configurada: cada modo é uma forma de entrega; a desligada cai na distância.
+  const modalidades = { ENTREGA: { ativa: true, precoCentavos: 500 }, EXPRESSA: { ativa: true, precoCentavos: 900 }, AGENDADA: { ativa: false, precoCentavos: 0 }, RETIRADA: { ativa: false, precoCentavos: 0 } };
+  const config = { colunaCodigo: 'codigo', colunaNome: 'nome', colunaPreco: 'preco', comFotos: false, modalidades, mensagem: '', enderecoRetirada: '', agendamento: { dias: 3, duracaoMinutos: 120 }, impressoraFolhaId: null, taxaPorDistancia: { ativa: false, semPontoCentavos: 0 } };
+  await sql(`INSERT INTO configuracoes_pedidos (id, empresa_id, ativo, codigo_link, config, atualizado_em) VALUES ($1, $2, false, $3, $4, now())`, [randomUUID(), emp.id, randomUUID().slice(0, 12), JSON.stringify(config)]);
+  expect((await taxa({ mode: 'normal' })).j).toEqual({ fee: '5.00' });
+  expect((await taxa({ mode: 'express', payment_type: 'term' })).j).toEqual({ fee: '9.00' });
+  expect((await taxa({ mode: 'scheduled', scheduled_for: '2026-12-01T10:00:00-03:00' })).j).toEqual(pelaDistancia.j);
+  // Pela distância: a taxa até o endereço + o valor da forma; sem achar o endereço, o "sem ponto".
+  await sql(`UPDATE configuracoes_pedidos SET config = $2 WHERE empresa_id = $1`, [emp.id, JSON.stringify({ ...config, taxaPorDistancia: { ativa: true, semPontoCentavos: 1200 } })]);
+  const soma = (Math.round(Number(pelaDistancia.j.fee) * 100) + 900) / 100;
+  expect((await taxa({ mode: 'express' })).j).toEqual({ fee: soma.toFixed(2) });
+  expect((await taxa({ mode: 'normal', address: 'Rua Que Nao Existe, 1 - Lugar Nenhum' })).j).toEqual({ fee: '17.00' });
+});
+
 async function entrar(page: Page, email: string, senha: string) {
   await page.setExtraHTTPHeaders({ 'x-forwarded-for': ip() });
   await page.goto('/');

@@ -13,7 +13,7 @@ import {
   statusParaFarmaerp,
   urlDoWebhookFarmaerp,
   vendaDaEntrega,
-  type EntregaFarmaerp, problemaNoCnpjFarmaerp, lerAvisoDoFarmaerp , paginaDeProdutosFarmaerp, erroDosProdutosFarmaerp, urlDosProdutosFarmaerp } from './farmaerp';
+  type EntregaFarmaerp, problemaNoCnpjFarmaerp, lerAvisoDoFarmaerp , paginaDeProdutosFarmaerp, erroDosProdutosFarmaerp, urlDosProdutosFarmaerp, problemaNoAndamentoFarmaerp, problemaNaTaxaFarmaerp, comCategoriaGeral } from './farmaerp';
 
 const entrega = (e: Partial<EntregaFarmaerp> = {}): EntregaFarmaerp => ({
   id: '0195f3a0-0000-7000-8000-000000000001',
@@ -206,5 +206,36 @@ describe('produtos do FarmaERP', () => {
     expect(erroDosProdutosFarmaerp(404)).toMatch(/ainda não tem a rota de produtos/);
     expect(erroDosProdutosFarmaerp(401)).toMatch(/assinatura/);
     expect(urlDosProdutosFarmaerp('https://api.farma.com.br/', 'f1', 'a b')).toBe('https://api.farma.com.br/integrations/flow/branches/f1/products?limit=1000&cursor=a%20b');
+  });
+});
+
+describe('versão 2: andamento, taxa e erros da lista', () => {
+  it('confere o andamento e o pedido de taxa', () => {
+    expect(problemaNoAndamentoFarmaerp({ status: 'accepted', at: '2026-11-29T14:05:00.000Z' })).toBeNull();
+    expect(problemaNoAndamentoFarmaerp({ status: 'finished', at: '2026-11-29T14:05:00-03:00' })).toBeNull();
+    expect(problemaNoAndamentoFarmaerp({ status: 'delivered', at: '2026-11-29T14:05:00Z' })).toBe('INVALID_STATUS');
+    expect(problemaNoAndamentoFarmaerp({ status: 'accepted', at: 'ontem' })).toBe('INVALID_AT');
+    expect(problemaNoAndamentoFarmaerp(null)).toBe('INVALID_BODY');
+    const ok = { total: '57.80', payment_type: 'cash', mode: 'express', address: 'Rua das Flores, 100', scheduled_for: null };
+    expect(problemaNaTaxaFarmaerp(ok)).toBeNull();
+    expect(problemaNaTaxaFarmaerp({ ...ok, total: '57,80' })).toBe('INVALID_TOTAL');
+    expect(problemaNaTaxaFarmaerp({ ...ok, payment_type: 'pix' })).toBe('INVALID_PAYMENT_TYPE');
+    expect(problemaNaTaxaFarmaerp({ ...ok, mode: 'drone' })).toBe('INVALID_MODE');
+    expect(problemaNaTaxaFarmaerp({ ...ok, address: 'Rua' })).toBe('INVALID_ADDRESS');
+    expect(problemaNaTaxaFarmaerp({ ...ok, mode: 'scheduled' })).toBe('INVALID_SCHEDULED_FOR');
+    expect(problemaNaTaxaFarmaerp({ ...ok, mode: 'scheduled', scheduled_for: '2026-12-01T10:00:00-03:00' })).toBeNull();
+  });
+
+  it('sem categoria vai para a aba geral só quando os outros têm', () => {
+    expect(comCategoriaGeral([{ categoria: 'Medicamentos' }, { categoria: null }])).toEqual([{ categoria: 'Medicamentos' }, { categoria: 'Outros' }]);
+    expect(comCategoriaGeral([{ categoria: null }])).toEqual([{ categoria: null }]);
+  });
+
+  it('erros da lista pelo status e pelo código', () => {
+    expect(erroDosProdutosFarmaerp(401, 'FA674')).toMatch(/assinatura do Flow \(FA674\).*relógio/);
+    expect(erroDosProdutosFarmaerp(404, 'FA006')).toMatch(/não conhece esta filial/);
+    expect(erroDosProdutosFarmaerp(404)).toMatch(/ainda não tem a rota/);
+    expect(erroDosProdutosFarmaerp(422, 'FA005')).toMatch(/erro do Flow/);
+    expect(erroDosProdutosFarmaerp(503)).toMatch(/próxima atualização/);
   });
 });

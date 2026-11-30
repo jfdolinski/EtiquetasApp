@@ -1,5 +1,6 @@
-import { Injectable } from '@nestjs/common';
+import { Injectable, Logger } from '@nestjs/common';
 import {
+  comCategoriaGeral,
   erroDosProdutosFarmaerp,
   MAX_PAGINAS_PRODUTOS_FARMAERP,
   paginaDeProdutosFarmaerp,
@@ -45,6 +46,8 @@ async function corpoAte(r: Response, max: number): Promise<string> {
  */
 @Injectable()
 export class ProdutosFarmaerpService {
+  private readonly log = new Logger('FarmaERP');
+
   constructor(private readonly prisma: PrismaService) {}
 
   private async integracao(empresaId: string) {
@@ -82,8 +85,13 @@ export class ProdutosFarmaerpService {
         throw new Error((e as Error).name === 'TimeoutError' ? 'O FarmaERP demorou demais para mandar a lista de produtos.' : `Não consegui falar com o FarmaERP: ${(e as Error).message}`.slice(0, 300));
       }
       if (r.status !== 200) {
-        await r.arrayBuffer().catch(() => undefined);
-        throw new Error(erroDosProdutosFarmaerp(r.status));
+        // O corpo do erro só traz `{ "code": "FA..." }`.
+        const code = await corpoAte(r, 4096)
+          .then((t) => (JSON.parse(t) as { code?: unknown }).code)
+          .catch(() => null);
+        const codigo = typeof code === 'string' && /^[A-Z0-9_]{1,40}$/.test(code) ? code : null;
+        if (r.status === 422) this.log.error(`Lista de produtos recusada pelo FarmaERP (${codigo ?? '422'}) em ${url.replace(/cursor=[^&]*/, 'cursor=…')}`);
+        throw new Error(erroDosProdutosFarmaerp(r.status, codigo));
       }
       let json: unknown;
       try {
@@ -93,7 +101,7 @@ export class ProdutosFarmaerpService {
       }
       const { registros: daPagina, proximo } = paginaDeProdutosFarmaerp(json);
       registros.push(...daPagina);
-      if (registros.length >= MAX_PRODUTOS || !proximo) return registros.slice(0, MAX_PRODUTOS);
+      if (registros.length >= MAX_PRODUTOS || !proximo) return comCategoriaGeral(registros.slice(0, MAX_PRODUTOS));
       if (vistos.has(proximo)) throw new Error('O FarmaERP repetiu o mesmo "next_cursor": a lista não termina.');
       vistos.add(proximo);
       cursor = proximo;

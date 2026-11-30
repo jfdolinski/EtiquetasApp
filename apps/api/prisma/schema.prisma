@@ -1847,6 +1847,10 @@ model PedidoErpEntrega {
   canceladoEm   DateTime? @map("cancelado_em")
   /// FarmaERP: último status mandado pelo webhook (delivery.status).
   webhookEstado String?   @map("webhook_estado")
+  /// FarmaERP (versão 2, POST .../status): a nota da venda foi autorizada; a entrega pode sair.
+  notaAutorizadaEm DateTime? @map("nota_autorizada_em")
+  /// FarmaERP (versão 2): o caixa recebeu o retorno do entregador e baixou a entrega.
+  baixadaEm     DateTime? @map("baixada_em")
   criadoEm      DateTime  @default(now()) @map("criado_em")
   atualizadoEm  DateTime  @updatedAt @map("atualizado_em")
 
