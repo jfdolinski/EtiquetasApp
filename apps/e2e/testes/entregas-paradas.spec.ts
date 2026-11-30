@@ -120,8 +120,9 @@ test('Site: adicional na Configuração, chamada com parada extra e a aba Demand
   await page.getByRole('link', { name: 'Entregas' }).click();
 
   // Configuração: um adicional de horário o dia todo.
-  await page.getByRole('tab', { name: 'Configuração' }).click();
+  await page.getByRole('tab', { name: 'Taxas de entrega' }).click();
   await expect(page.getByLabel('Por parada extra (R$)')).toHaveValue('3,00');
+  await page.getByRole('tab', { name: 'Configuração' }).click();
   await page.getByRole('button', { name: '+ Adicional de horário' }).click();
   const ad = page.getByTestId('adicionais');
   await ad.getByLabel('Nome do adicional de horário').fill('Dia todo');

@@ -1574,6 +1574,10 @@ model ChamadaEntrega {
   /// Espera cobrada, já somada ao valor.
   esperaMinutos              Int       @default(0) @map("espera_minutos")
   esperaCentavos             Int       @default(0) @map("espera_centavos")
+  /// Taxa de entrega (tabela + adicionais + mínimo) e a parte do entregador nela, em %, gravadas ao abrir.
+  /// `valorCentavos` = parteDoEntregador(taxa, %) + espera + devolução (ou a taxa de cancelamento + espera).
+  taxaCentavos               Int       @default(0) @map("taxa_centavos")
+  percentualEntregador       Int       @default(100) @map("percentual_entregador")
   /// DevolucaoChamada (shared): voltou à origem; o trecho já está somado ao valor.
   devolucao                  Json?
   /// Na devolução, a empresa passa esse código ao entregador quando recebe de volta.

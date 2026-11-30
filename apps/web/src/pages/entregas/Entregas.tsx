@@ -35,7 +35,7 @@ import { Integracao } from './Integracao';
 import { TabelaPrecosEditor } from './TabelaPrecosEditor';
 import { MapaEntregadores } from './MapaEntregadores';
 
-type Aba = 'chamadas' | 'turnos' | 'metas' | 'integracao' | 'pedidos-erp' | 'relatorio' | 'mapa' | 'demanda' | 'maquinas' | 'entregadores' | 'financeiro' | 'direcionamento' | 'configuracao';
+type Aba = 'chamadas' | 'turnos' | 'metas' | 'integracao' | 'pedidos-erp' | 'relatorio' | 'mapa' | 'demanda' | 'maquinas' | 'entregadores' | 'financeiro' | 'direcionamento' | 'taxas' | 'configuracao';
 type RespostaConfig = { config: ConfigEntregasEmpresa; mapa: ConfigMapa };
 
 const ATUALIZAR_MS = 20_000;
@@ -54,7 +54,7 @@ export function Entregas() {
     { id: 'maquinas', rotulo: 'Máquinas' },
     { id: 'entregadores', rotulo: 'Entregadores' },
     ...(pode('entrega.financeiro') ? [{ id: 'financeiro' as const, rotulo: 'Financeiro' }] : []),
-    ...(pode('entrega.configurar') ? [{ id: 'direcionamento' as const, rotulo: 'Direcionamento' }, { id: 'integracao' as const, rotulo: 'Integração' }, { id: 'configuracao' as const, rotulo: 'Configuração' }] : []),
+    ...(pode('entrega.configurar') ? [{ id: 'taxas' as const, rotulo: 'Taxas de entrega' }, { id: 'direcionamento' as const, rotulo: 'Direcionamento' }, { id: 'integracao' as const, rotulo: 'Integração' }, { id: 'configuracao' as const, rotulo: 'Configuração' }] : []),
   ];
   const [aba, setAba] = useState<Aba>('chamadas');
   // Abrir uma chamada vindo de outra aba (Pedidos do ERP).
@@ -95,6 +95,7 @@ export function Entregas() {
       {aba === 'entregadores' && <EntregadoresDaEmpresa />}
       {aba === 'financeiro' && <Financeiro />}
       {config.data && aba === 'direcionamento' && <Direcionamento inicial={config.data.config} mapa={config.data.mapa} />}
+      {config.data && aba === 'taxas' && <TaxasDeEntrega inicial={config.data.config.precos} />}
       {config.data && aba === 'configuracao' && <Configuracao inicial={config.data.config} mapa={config.data.mapa} aoSalvar={() => setAba('mapa')} />}
     </div>
   );
@@ -145,18 +146,46 @@ function PainelMapa({ mapa, configurar }: { mapa: ConfigMapa; configurar: (() =>
   );
 }
 
+/** Aba "Taxas de entrega": a taxa de cada serviço e a parte do entregador nela, salvas à parte da configuração. */
+function TaxasDeEntrega({ inicial }: { inicial: TabelaPrecos }) {
+  const cliente = useQueryClient();
+  const [tabela, setTabela] = useState<TabelaPrecos>(inicial);
+  const problema = problemaNaTabelaPrecos(tabela);
+  const salvar = useMutation({
+    mutationFn: () => api<ConfigEntregasEmpresa>('/entregas/taxas', { metodo: 'PUT', corpo: { precos: tabela } }),
+    onSuccess: () => void cliente.invalidateQueries({ queryKey: ['entregas-config'] }),
+  });
+  return (
+    <div className="max-w-3xl space-y-4">
+      <div className="space-y-1 text-sm text-slate-600">
+        <p>
+          A <strong>taxa de entrega</strong> de cada chamada é a base (cobre os km inclusos) + cada km a mais + as paradas e coletas extras + os adicionais de horário e região, nunca abaixo do mínimo da plataforma.
+        </p>
+        <p>
+          O entregador recebe a <strong>parte dele na taxa</strong> (por exemplo, 90 % de R$ 10,00 = R$ 9,00) e, em reais, a espera, a volta à origem, a taxa de cancelamento e os extras. Ele vê só o valor dele antes de aceitar. Vale para as chamadas abertas daqui em diante.
+        </p>
+      </div>
+      <TabelaPrecosEditor inicial={inicial} mudar={(t) => { setTabela(t); salvar.reset(); }} />
+      {problema && <Alerta tipo="aviso">{problema}</Alerta>}
+      {salvar.error && <Alerta>{salvar.error.message}</Alerta>}
+      {salvar.isSuccess && <Alerta tipo="info">Taxas salvas.</Alerta>}
+      <Botao onClick={() => salvar.mutate()} disabled={!!problema || salvar.isPending}>
+        {salvar.isPending ? 'Salvando…' : 'Salvar taxas'}
+      </Botao>
+    </div>
+  );
+}
+
 function Configuracao({ inicial, mapa, aoSalvar }: { inicial: ConfigEntregasEmpresa; mapa: ConfigMapa; aoSalvar: () => void }) {
   const cliente = useQueryClient();
   const [base, setBase] = useState<(Ponto & { endereco: string }) | null>(inicial.base);
   const [raio, setRaio] = useState(String(inicial.raioAtendimentoKm));
-  const [tabela, setTabela] = useState<TabelaPrecos>(inicial.precos);
   const [fotos, setFotos] = useState(inicial.fotos);
   const [adicionais, setAdicionais] = useState(inicial.adicionais);
   const [segundos, setSegundos] = useState(String(inicial.segundosParaAceitar));
   const [chamar, setChamar] = useState(inicial.chamarAoAceitarPedido);
   const [assinatura, setAssinatura] = useState<ModoAssinatura>(inicial.assinatura ?? 'NAO');
   const [simultaneas, setSimultaneas] = useState(String(inicial.chamadasSimultaneas ?? 1));
-  const problemaPrecos = problemaNaTabelaPrecos(tabela);
   const [busca, setBusca] = useState('');
   const [resultados, setResultados] = useState<ResultadoEndereco[] | null>(null);
   useEffect(() => setBase(inicial.base), [inicial.base]);
@@ -166,7 +195,7 @@ function Configuracao({ inicial, mapa, aoSalvar }: { inicial: ConfigEntregasEmpr
     onSuccess: setResultados,
   });
   const salvar = useMutation({
-    mutationFn: () => api<ConfigEntregasEmpresa>('/entregas/config', { metodo: 'PUT', corpo: { base, raioAtendimentoKm: Number(raio), precos: tabela, segundosParaAceitar: Number(segundos), chamarAoAceitarPedido: chamar, adicionais, fotos, assinatura, chamadasSimultaneas: Number(simultaneas) } }),
+    mutationFn: () => api<ConfigEntregasEmpresa>('/entregas/config', { metodo: 'PUT', corpo: { base, raioAtendimentoKm: Number(raio), segundosParaAceitar: Number(segundos), chamarAoAceitarPedido: chamar, adicionais, fotos, assinatura, chamadasSimultaneas: Number(simultaneas) } }),
     onSuccess: () => {
       void cliente.invalidateQueries({ queryKey: ['entregas-config'] });
       void cliente.invalidateQueries({ queryKey: ['entregas-mapa'] });
@@ -215,12 +244,6 @@ function Configuracao({ inicial, mapa, aoSalvar }: { inicial: ConfigEntregasEmpr
           )}
         </div>
         <Campo rotulo="Raio de atendimento (km)" type="number" min={1} max={RAIO_ATENDIMENTO_MAXIMO_KM} value={raio} onChange={(e) => setRaio(e.target.value)} ajuda="Entregadores fora desse raio não aparecem para a empresa." />
-        <div className="space-y-2">
-          <div className="text-sm font-medium">Valor para o entregador</div>
-          <p className="text-xs text-slate-500">Base (cobre os km inclusos) + cada km a mais. O entregador vê o valor antes de aceitar.</p>
-          <TabelaPrecosEditor inicial={inicial.precos} mudar={setTabela} />
-          {problemaPrecos && <Alerta tipo="aviso">{problemaPrecos}</Alerta>}
-        </div>
         <Campo rotulo="Segundos para o entregador aceitar" type="number" min={LIMITES_SEGUNDOS_PARA_ACEITAR.minimo} max={LIMITES_SEGUNDOS_PARA_ACEITAR.maximo} value={segundos} onChange={(e) => setSegundos(e.target.value)} ajuda="Sem resposta nesse tempo, a oferta expira e você escolhe outro." />
         <AdicionaisEditor valor={adicionais} mudar={setAdicionais} mapa={mapa} />
         <fieldset className="space-y-1 text-sm">
@@ -254,7 +277,7 @@ function Configuracao({ inicial, mapa, aoSalvar }: { inicial: ConfigEntregasEmpr
           </span>
         </label>
         {salvar.error && <Alerta>{salvar.error.message}</Alerta>}
-        <Botao onClick={() => salvar.mutate()} disabled={!base || !raioValido || !!problemaPrecos || !!problemaNosAdicionais(adicionais) || salvar.isPending}>
+        <Botao onClick={() => salvar.mutate()} disabled={!base || !raioValido || !!problemaNosAdicionais(adicionais) || salvar.isPending}>
           {salvar.isPending ? 'Salvando…' : 'Salvar'}
         </Botao>
       </div>

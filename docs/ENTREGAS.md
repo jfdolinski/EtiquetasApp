@@ -74,20 +74,30 @@ Uma chamada tem empresa, tipo, uma ou mais paradas e o valor.
   - na devolução, o número tem que bater com o registrado; divergência vira ocorrência.
 - **Custódia:** o sistema sabe que máquinas estão com cada entregador agora (coletada e ainda não entregue). O painel mostra, e o entregador não fica offline com máquina em custódia sem aviso à empresa.
 
-## Valores (tabela da empresa)
+## Valores (taxas de entrega da empresa)
 
-Cada empresa tem sua tabela por tipo de serviço; o super-admin define a tabela padrão e, opcionalmente, um valor mínimo por chamada da plataforma.
+Cada empresa cadastra a taxa por tipo de serviço na aba **Taxas de entrega**; o super-admin define a tabela padrão e, opcionalmente, uma taxa mínima por chamada da plataforma.
 
 ```
-valor = base do tipo
-      + km da rota × valor por km   (a partir de km_incluso)
-      + paradas extras × valor por parada
-      + adicional de horário (noturno, domingo, feriado), em % ou valor fixo
-espera: a cada 10 min além da tolerância no ponto, valor por bloco (somado depois, com registro do tempo)
+taxa = base do tipo
+     + km da rota × valor por km   (a partir de km_incluso)
+     + paradas e coletas extras × valor por parada
+     + adicionais de horário e de região, em % ou valor fixo
+     (nunca abaixo do mínimo da plataforma)
+entregador recebe = taxa × parte do entregador (%) ÷ 100, em centavos, meio centavo para cima
+                  + espera: a cada 10 min além da tolerância no ponto, valor por bloco (em reais)
+                  + volta à origem (em reais)
+cancelada depois do aceite = taxa de cancelamento + espera (em reais)
+extra, turno, bônus e desconto: em reais, no fechamento
 ```
+
+Exemplo: taxa de R$ 10,00 com o entregador a 90 % e um bloco de espera de R$ 2,00 → R$ 9,00 + R$ 2,00 = **R$ 11,00**. A 50 %, sem espera: R$ 5,00.
+
+- A parte do entregador é **uma por tipo de serviço** (0 a 100 %, inteiro; tabela sem o campo = 100 %, como antes). A taxa e o percentual ficam gravados na chamada ao abrir (`taxa_centavos`, `percentual_entregador`): mudar a tabela não muda chamada já aberta. As chamadas de antes da mudança ficaram com 100 % e a taxa igual ao valor sem espera e volta.
+- `valor_centavos` continua sendo **o que o entregador recebe** (fechamento, extrato, ganhos, PDF, relatório e app usam ele). O entregador vê só esse valor; a empresa vê também a taxa e o percentual na prévia, no detalhe da chamada, no Financeiro, no relatório (taxas das concluídas, e a coluna no CSV) e na API de integração (`taxaCentavos`). O PDF do pagamento, que o entregador também baixa, mostra só o valor pago.
 
 - Tudo em **centavos**, regras puras no shared (`shared/entregas.ts`), testadas.
-- O valor mostrado na oferta é o valor do serviço. Só a espera e a devolução por ocorrência podem somar depois, e cada uma aparece separada no extrato.
+- O valor mostrado na oferta é a parte do entregador. Só a espera e a devolução por ocorrência podem somar depois, e cada uma aparece separada no extrato.
 - A distância é a **da rota** (provedor de mapas); se a rota falhar, usa a linha reta × 1,4 e marca como estimada.
 
 ## Direcionamento (regras parametrizáveis)
@@ -207,3 +217,4 @@ Relógio em processo a cada 5 s (como os agendamentos): ofertas vencidas, próxi
 14. **Metas, roteirização, API e suporte (feita):** a empresa cria metas (N chamadas concluídas no período, e se quiser só no horário de pico, rendem um bônus); quando a meta acaba, o Flow conta e o bônus de quem chegou lá entra no Financeiro, e o entregador acompanha o progresso no app. "Roteirizar pedidos" pega muitos pedidos de uma vez, divide em chamadas pela direção a partir da loja (até N em cada) e abre todas depois da revisão. A API (manual em docs/API-ENTREGAS.md) deixa o sistema da empresa abrir, consultar e cancelar chamadas com uma chave, e avisa um endereço da empresa a cada mudança (webhook assinado, com novas tentativas). O suporte da plataforma recebe chamados das empresas (site) e dos entregadores (app), com conversa, imagem e situação. Diferenças: a roteirização divide por direção em linha reta (não pelas ruas) e deixa de fora os pedidos sem ponto no mapa; o webhook avisa todas as chamadas da empresa, não só as abertas pela API.
 12. **Balcão, volumes, termo, agendada, relatório e conversa (feita):** etiqueta de coleta em PDF (código de barras) para cada chamada; o entregador pega a chamada no balcão lendo a etiqueta (sem esperar oferta) ou, pela oferta, lê a etiqueta na coleta para conferir o pacote; informa os volumes na coleta e confirma todos na entrega; termo de custódia aceito no app antes de levar máquina; chamada agendada (a distribuição começa 30 min antes); relatório por período com planilha (CSV); conversa de texto entre empresa e entregador dentro da chamada. Nada disso foi testado com leitor de código ou impressora térmica de verdade.
 13. **Várias coletas, turnos, avaliação da empresa e avaria (feita):** até 4 lugares para pegar antes de entregar (um de cada vez, volumes somados, cada coleta a mais paga como parada); escala de turnos (a empresa abre horário, vagas e valor; o entregador se inscreve pelo app e, no turno, recebe as chamadas da empresa antes dos outros; depois a empresa marca presença e o valor entra no Financeiro); o entregador avalia a empresa depois de cada chamada (a média aparece na oferta a partir de 3 avaliações, e o super-admin vê as empresas mal avaliadas); valor declarado do pacote e registro de avaria ou extravio com fotos, responsável e desconto que o entregador aceita (sai do próximo pagamento) ou contesta. Diferenças: com coletas extras, a devolução à origem volta só para a primeira coleta, e a presença no turno é marcada à mão pela empresa (o Flow não guarda o histórico de online). Nada disso foi testado em celular físico.
+15. **Taxas de entrega e parte do entregador (feita):** aba Taxas de entrega (a tabela saiu da Configuração, `PUT /entregas/taxas` salva só ela), percentual do entregador por tipo de serviço sobre a taxa, gravado na chamada; espera, volta, cancelamento, extra, turno, bônus e desconto seguem em reais. Ficou de fora: taxa por bairro ou faixa de distância e usar a taxa cobrada do cliente no pedido.

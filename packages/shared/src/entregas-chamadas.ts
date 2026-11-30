@@ -79,6 +79,12 @@ export interface PrecoTipo {
   esperaToleranciaMinutos?: number;
   /** Cada 10 min além da tolerância (sem o campo = 0, espera não cobrada). */
   esperaPorBlocoCentavos?: number;
+  /**
+   * Parte do entregador na taxa de entrega, em % inteiro de 0 a 100 (sem o campo = 100, como antes).
+   * Só a taxa (base, km, paradas, coletas, adicionais, mínimo) entra no percentual: espera, devolução,
+   * taxa de cancelamento, extra, turno, bônus e desconto continuam em reais.
+   */
+  percentualEntregador?: number;
 }
 
 export type TabelaPrecos = Record<TipoChamada, PrecoTipo>;
@@ -100,6 +106,7 @@ export function problemaNaTabelaPrecos(t: TabelaPrecos): string | null {
     if (p.porParadaCentavos !== undefined && (!Number.isInteger(p.porParadaCentavos) || p.porParadaCentavos < 0 || p.porParadaCentavos > 100_000)) return `Valor por parada inválido em ${nome}.`;
     if (p.esperaToleranciaMinutos !== undefined && (!Number.isInteger(p.esperaToleranciaMinutos) || p.esperaToleranciaMinutos < 0 || p.esperaToleranciaMinutos > 120)) return `Tolerância da espera de 0 a 120 min em ${nome}.`;
     if (p.esperaPorBlocoCentavos !== undefined && (!Number.isInteger(p.esperaPorBlocoCentavos) || p.esperaPorBlocoCentavos < 0 || p.esperaPorBlocoCentavos > 100_00)) return `Valor da espera inválido em ${nome}.`;
+    if (p.percentualEntregador !== undefined && (!Number.isInteger(p.percentualEntregador) || p.percentualEntregador < 0 || p.percentualEntregador > 100)) return `A parte do entregador vai de 0 a 100 % em ${nome}.`;
     if (typeof p.kmIncluso !== 'number' || !Number.isFinite(p.kmIncluso) || p.kmIncluso < 0 || p.kmIncluso > 500) return `Km incluso inválido em ${nome}.`;
   }
   return null;
@@ -109,6 +116,23 @@ export function problemaNaTabelaPrecos(t: TabelaPrecos): string | null {
 export function valorDaChamada(p: PrecoTipo, metros: number, paradasExtras = 0): number {
   const km = Math.max(0, metros) / 1000;
   return Math.round(p.baseCentavos + Math.max(0, km - p.kmIncluso) * p.porKmCentavos + Math.max(0, paradasExtras) * (p.porParadaCentavos ?? 0));
+}
+
+export const PERCENTUAL_ENTREGADOR_PADRAO = 100;
+
+export function percentualDoEntregador(p: Pick<PrecoTipo, 'percentualEntregador'> | null | undefined): number {
+  const v = p?.percentualEntregador;
+  return typeof v === 'number' && Number.isInteger(v) && v >= 0 && v <= 100 ? v : PERCENTUAL_ENTREGADOR_PADRAO;
+}
+
+/**
+ * Quanto da taxa vai para o entregador: taxa × % ÷ 100 em centavos inteiros, meio centavo para cima
+ * (R$ 9,95 a 50 % = R$ 4,98). Espera, devolução e o resto somam depois, em reais.
+ */
+export function parteDoEntregador(taxaCentavos: number, percentual: number): number {
+  const taxa = Math.max(0, Math.trunc(taxaCentavos));
+  const pct = Math.min(100, Math.max(0, Math.trunc(percentual)));
+  return Math.floor((taxa * pct + 50) / 100);
 }
 
 /** Sem servidor de rotas: a rua dá voltas, então a linha reta vale 1,4 vez. */
@@ -189,11 +213,14 @@ export interface PreviaChamada {
   metros: number;
   segundos: number;
   estimada: boolean;
-  /** Já com os adicionais. */
+  /** O que o entregador recebe: a parte dele na taxa (`parteDoEntregador`). */
   valorCentavos: number;
+  /** Taxa de entrega: tabela + adicionais, já com o mínimo da plataforma. */
+  taxaCentavos: number;
+  percentualEntregador: number;
   valorTabelaCentavos: number;
   adicionais: AdicionalAplicado[];
-  /** O valor subiu para o mínimo da plataforma. */
+  /** A taxa subiu para o mínimo da plataforma. */
   minimoAplicado?: boolean;
 }
 
@@ -242,7 +269,12 @@ export interface ChamadaResumo {
   destino: ParadaChamada;
   metros: number;
   estimada: boolean;
+  /** O que o entregador recebe: a parte dele na taxa mais espera e devolução (cancelada paga: taxa de cancelamento + espera). */
   valorCentavos: number;
+  /** Taxa de entrega gravada ao abrir (a base do percentual). */
+  taxaCentavos: number;
+  /** Parte do entregador na taxa, em %, gravada ao abrir. */
+  percentualEntregador: number;
   serieEsperada: string | null;
   serieColetada: string | null;
   observacao: string;

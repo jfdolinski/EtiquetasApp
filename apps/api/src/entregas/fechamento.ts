@@ -200,6 +200,8 @@ export class FechamentoService {
       cancelada: c.situacao === 'CANCELADA',
       esperaCentavos: c.esperaCentavos,
       devolucaoCentavos: (c.devolucao as { valorCentavos?: number } | null)?.valorCentavos ?? 0,
+      taxaCentavos: c.taxaCentavos,
+      percentualEntregador: c.percentualEntregador,
     };
   }
 

@@ -123,7 +123,10 @@ export interface ChamadaIntegracao {
   situacao: SituacaoChamada;
   /** A frase que o cliente vê no acompanhamento. */
   situacaoTexto: string;
+  /** O que o entregador recebe (a parte dele na taxa, mais espera e volta). */
   valorCentavos: number;
+  /** Taxa de entrega da chamada (base do percentual do entregador). */
+  taxaCentavos: number;
   /** 0 = destino principal; 1… = paradas. */
   paradaAtual: number;
   paradas: number;

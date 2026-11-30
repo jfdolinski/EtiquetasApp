@@ -61,12 +61,17 @@ class PrecoTipoDto {
   @IsOptional() @IsInt() @Min(0) taxaCancelamentoCentavos?: number;
   @IsOptional() @IsInt() @Min(0) esperaToleranciaMinutos?: number;
   @IsOptional() @IsInt() @Min(0) esperaPorBlocoCentavos?: number;
+  @IsOptional() @IsInt({ message: 'A parte do entregador vai de 0 a 100 %, sem casas decimais.' }) @Min(0, { message: 'A parte do entregador vai de 0 a 100 %.' }) @Max(100, { message: 'A parte do entregador vai de 0 a 100 %.' }) percentualEntregador?: number;
 }
 
 class TabelaPrecosDto {
   @ValidateNested() @Type(() => PrecoTipoDto) ENTREGA: PrecoTipoDto;
   @ValidateNested() @Type(() => PrecoTipoDto) COLETA: PrecoTipoDto;
   @ValidateNested() @Type(() => PrecoTipoDto) DEVOLUCAO_MAQUINA: PrecoTipoDto;
+}
+
+class TaxasEntregaDto {
+  @ValidateNested() @Type(() => TabelaPrecosDto) precos: TabelaPrecos;
 }
 
 class FotosDto {
@@ -161,6 +166,15 @@ export class EntregasEmpresaService {
     };
     await this.prisma.configuracaoEntregas.upsert({ where: { empresaId }, create: { empresaId, ...data }, update: data });
     await this.auditoria.registrar({ empresaId, usuarioId: autorId, acao: 'entregas.configurar', entidade: 'ConfiguracaoEntregas', entidadeId: empresaId, detalhes: { base: !!dto.base, raioAtendimentoKm: dto.raioAtendimentoKm } });
+    return this.config(empresaId);
+  }
+
+  /** Aba "Taxas de entrega": só a tabela (taxa por tipo e a parte do entregador), sem mexer no resto da configuração. */
+  async salvarTaxas(empresaId: string, precos: TabelaPrecos, autorId: string): Promise<ConfigEntregasEmpresa> {
+    const problema = problemaNaTabelaPrecos(precos);
+    if (problema) throw new BadRequestException(problema);
+    await this.prisma.configuracaoEntregas.upsert({ where: { empresaId }, create: { empresaId, precos: precos as never }, update: { precos: precos as never } });
+    await this.auditoria.registrar({ empresaId, usuarioId: autorId, acao: 'entregas.taxas', entidade: 'ConfiguracaoEntregas', entidadeId: empresaId, detalhes: { precos } as never });
     return this.config(empresaId);
   }
 
@@ -262,6 +276,12 @@ export class EntregasEmpresaController {
   @RequerPermissao('entrega.configurar')
   salvar(@EmpresaAtual() empresaId: string, @Body() dto: ConfigEntregasDto, @UsuarioAtual() u: UsuarioRequisicao): Promise<ConfigEntregasEmpresa> {
     return this.entregas.salvar(empresaId, dto, u.id);
+  }
+
+  @Put('taxas')
+  @RequerPermissao('entrega.configurar')
+  salvarTaxas(@EmpresaAtual() empresaId: string, @Body() dto: TaxasEntregaDto, @UsuarioAtual() u: UsuarioRequisicao): Promise<ConfigEntregasEmpresa> {
+    return this.entregas.salvarTaxas(empresaId, dto.precos, u.id);
   }
 
   @Get('enderecos')

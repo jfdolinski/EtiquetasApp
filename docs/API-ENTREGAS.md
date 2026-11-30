@@ -72,7 +72,7 @@ Resposta:
 
 ## Ver o valor antes
 
-`POST /previa`, com o mesmo corpo de abrir a chamada. A resposta traz `valorCentavos`, `metros`, `segundos` e os adicionais. Nada é gravado.
+`POST /previa`, com o mesmo corpo de abrir a chamada. A resposta traz `taxaCentavos` (a taxa de entrega), `percentualEntregador` e `valorCentavos` (a parte do entregador na taxa), `metros`, `segundos` e os adicionais. Nada é gravado.
 
 ## Consultar
 
@@ -89,7 +89,8 @@ A chamada:
   "tipo": "ENTREGA",
   "situacao": "COLETADA",
   "situacaoTexto": "A caminho",
-  "valorCentavos": 1250,
+  "valorCentavos": 1125,
+  "taxaCentavos": 1250,
   "paradaAtual": 0,
   "paradas": 1,
   "entregador": { "nome": "Carlos", "veiculo": "Moto", "placa": "ABC1D23" },
@@ -105,6 +106,8 @@ Os campos que pedem explicação:
 
 - **`situacao`:** pode ser `ABERTA`, `ACEITA`, `NA_COLETA`, `COLETADA`, `NO_DESTINO`, `CONCLUIDA`, `OCORRENCIA` ou `CANCELADA`.
 - **`situacaoTexto`:** a frase que o cliente vê no acompanhamento.
+- **`taxaCentavos`:** a taxa de entrega, calculada pela tabela da empresa ao abrir.
+- **`valorCentavos`:** o que a empresa paga ao entregador: a parte dele na taxa (o percentual da tabela) mais a espera e a volta à origem, em reais. Cancelada depois do aceite, vira a taxa de cancelamento.
 - **`entregador`:** aparece depois do aceite. Traz só o primeiro nome.
 - **`codigoConfirmacao`:** o código que o cliente informa ao receber. Repasse ao cliente. Vem `null` quando a chamada termina, nas paradas seguintes, e quando a empresa usa só a assinatura.
 - **`rastreio`:** a página de acompanhamento, para mandar ao cliente.

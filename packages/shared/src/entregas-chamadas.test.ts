@@ -3,6 +3,8 @@ import {
   chegouPerto,
   gerarCodigoConfirmacao,
   normalizarSerie,
+  parteDoEntregador,
+  percentualDoEntregador,
   problemaNaChamada,
   problemaNaTabelaPrecos,
   resumoDoEndereco,
@@ -11,6 +13,7 @@ import {
   valorDaChamada,
   type NovaChamada,
 } from './entregas-chamadas';
+import { minutosNoPonto, valorDaEspera } from './entregas-servico';
 
 const SE = { lat: -23.5505, lon: -46.6333 };
 const PAULISTA = { lat: -23.5614, lon: -46.6559 };
@@ -25,8 +28,30 @@ describe('preço da chamada', () => {
     expect(valorDaChamada(p, -10)).toBe(800);
   });
 
+  it('o entregador recebe um percentual da taxa; espera e o resto em reais', () => {
+    expect(parteDoEntregador(1000, 50)).toBe(500);
+    // Taxa R$ 10,00 a 90 % e um bloco de espera de R$ 2,00 = R$ 11,00.
+    const espera = valorDaEspera(minutosNoPonto('2026-11-30T10:00:00Z', new Date('2026-11-30T10:20:00Z')), { toleranciaMinutos: 10, porBlocoCentavos: 200 });
+    expect(espera.centavos).toBe(200);
+    expect(parteDoEntregador(1000, 90) + espera.centavos).toBe(1100);
+    // Meio centavo arredonda para cima; nada de número quebrado.
+    expect(parteDoEntregador(995, 50)).toBe(498);
+    expect(parteDoEntregador(333, 33)).toBe(110);
+    expect(parteDoEntregador(1000, 100)).toBe(1000);
+    expect(parteDoEntregador(1000, 0)).toBe(0);
+    expect(parteDoEntregador(-5, 50)).toBe(0);
+    // Tabela antiga, sem o campo: 100 %, como antes.
+    expect(percentualDoEntregador({})).toBe(100);
+    expect(percentualDoEntregador(undefined)).toBe(100);
+    expect(percentualDoEntregador({ percentualEntregador: 70 })).toBe(70);
+    expect(percentualDoEntregador({ percentualEntregador: 70.5 })).toBe(100);
+  });
+
   it('confere a tabela', () => {
     expect(problemaNaTabelaPrecos(TABELA_PRECOS_PADRAO)).toBeNull();
+    expect(problemaNaTabelaPrecos({ ...TABELA_PRECOS_PADRAO, ENTREGA: { ...TABELA_PRECOS_PADRAO.ENTREGA, percentualEntregador: 101 } })).toMatch(/0 a 100 %/);
+    expect(problemaNaTabelaPrecos({ ...TABELA_PRECOS_PADRAO, ENTREGA: { ...TABELA_PRECOS_PADRAO.ENTREGA, percentualEntregador: 12.5 } })).toMatch(/0 a 100 %/);
+    expect(problemaNaTabelaPrecos({ ...TABELA_PRECOS_PADRAO, ENTREGA: { ...TABELA_PRECOS_PADRAO.ENTREGA, percentualEntregador: 0 } })).toBeNull();
     expect(problemaNaTabelaPrecos({ ...TABELA_PRECOS_PADRAO, COLETA: { baseCentavos: -1, porKmCentavos: 0, kmIncluso: 0 } })).toMatch(/Coleta/);
   });
 

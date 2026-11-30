@@ -62,8 +62,9 @@ export function Relatorio() {
       {(error ?? baixar.error) && <Alerta>{(error ?? baixar.error)!.message}</Alerta>}
       {r && (
         <>
-          <div className="grid gap-3 sm:grid-cols-2 lg:grid-cols-4" data-testid="relatorio-numeros">
+          <div className="grid gap-3 sm:grid-cols-2 lg:grid-cols-5" data-testid="relatorio-numeros">
             <Numero titulo="Chamadas" valor={r.total} detalhe={`${r.concluidas} concluídas · ${r.canceladas} canceladas`} />
+            <Numero titulo="Taxas de entrega" valor={formatarCentavos(r.taxasCentavos ?? 0)} detalhe="Das concluídas" />
             <Numero titulo="Pago aos entregadores" valor={formatarCentavos(r.valorCentavos)} detalhe="Concluídas e cancelamentos com taxa" />
             <Numero titulo="Até alguém aceitar" valor={minutos(r.minutosAteAceite)} detalhe="Média, da abertura ao aceite" />
             <Numero titulo="Do aceite à entrega" valor={minutos(r.minutosAteConcluir)} detalhe={`${r.comOcorrencia} com ocorrência · ${r.devolvidas} devolvidas`} />

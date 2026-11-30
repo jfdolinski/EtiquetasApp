@@ -110,6 +110,8 @@ export interface LinhaRelatorio {
   volumes: number | null;
   /** Valor final para o entregador (com espera, volta e extra). */
   valorCentavos: number;
+  /** Taxa de entrega da chamada concluída (0 nas canceladas). */
+  taxaCentavos: number;
   ocorrencia: boolean;
   devolvida: boolean;
   avaliacao: number | null;
@@ -122,6 +124,8 @@ export interface ResumoRelatorio {
   comOcorrencia: number;
   devolvidas: number;
   valorCentavos: number;
+  /** Soma das taxas de entrega das concluídas. */
+  taxasCentavos: number;
   /** Da abertura ao aceite e do aceite à conclusão, em minutos (só as que têm os dois horários). */
   minutosAteAceite: number | null;
   minutosAteConcluir: number | null;
@@ -153,6 +157,7 @@ export function resumoDoRelatorio(linhas: (LinhaRelatorio & { dia: string })[]):
     comOcorrencia: linhas.filter((l) => l.ocorrencia).length,
     devolvidas: linhas.filter((l) => l.devolvida).length,
     valorCentavos: linhas.reduce((s, l) => s + l.valorCentavos, 0),
+    taxasCentavos: linhas.reduce((s, l) => s + (l.taxaCentavos ?? 0), 0),
     minutosAteAceite: media(linhas.flatMap((l) => (l.aceitaEm ? [minutos(l.criadoEm, l.aceitaEm)!] : []))),
     minutosAteConcluir: media(linhas.flatMap((l) => (conclusao(l) !== null ? [conclusao(l)!] : []))),
     porEntregador: [...porEntregador.entries()]
@@ -183,7 +188,7 @@ export function celulaCsv(v: string | number | null): string {
 
 /** Separado por ponto e vírgula e com vírgula decimal: abre direto no Excel em português. */
 export function csvDoRelatorio(linhas: LinhaRelatorio[], rotuloTipo: Record<TipoChamada, string>, rotuloSituacao: Record<SituacaoChamada, string>, formatarData: (iso: string) => string): string {
-  const cab = ['Nº', 'Serviço', 'Situação', 'Aberta em', 'Aceita em', 'Concluída em', 'Entregador', 'Destino', 'Volumes', 'Valor (R$)', 'Ocorrência', 'Devolvida', 'Avaliação'];
+  const cab = ['Nº', 'Serviço', 'Situação', 'Aberta em', 'Aceita em', 'Concluída em', 'Entregador', 'Destino', 'Volumes', 'Taxa de entrega (R$)', 'Entregador recebe (R$)', 'Ocorrência', 'Devolvida', 'Avaliação'];
   const corpo = linhas.map((l) =>
     [
       l.numero,
@@ -195,6 +200,7 @@ export function csvDoRelatorio(linhas: LinhaRelatorio[], rotuloTipo: Record<Tipo
       l.entregador ?? '',
       l.destino,
       l.volumes,
+      ((l.taxaCentavos ?? 0) / 100).toFixed(2).replace('.', ','),
       (l.valorCentavos / 100).toFixed(2).replace('.', ','),
       l.ocorrencia ? 'sim' : 'não',
       l.devolvida ? 'sim' : 'não',

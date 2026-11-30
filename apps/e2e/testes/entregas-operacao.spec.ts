@@ -148,6 +148,7 @@ test('Site: máquinas com o entregador, foto da coleta, aviso da taxa e a págin
 
   await page.getByRole('tab', { name: 'Configuração' }).click();
   await expect(page.getByLabel('Na coleta')).toBeChecked();
+  await page.getByRole('tab', { name: 'Taxas de entrega' }).click();
   await expect(page.getByLabel('Taxa se cancelar após o aceite (R$)').first()).toHaveValue('4,00');
 
   // Página pública de nova senha (o link do e-mail), com um token de verdade.

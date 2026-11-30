@@ -46,14 +46,14 @@ describe('conversa', () => {
 });
 
 describe('relatório', () => {
-  const base: LinhaRelatorio = { numero: 1, tipo: 'ENTREGA', situacao: 'CONCLUIDA', criadoEm: '2026-11-26T10:00:00Z', aceitaEm: '2026-11-26T10:04:00Z', concluidaEm: '2026-11-26T10:34:00Z', entregador: 'Ana Souza', destino: 'Rua A, 1', volumes: 2, valorCentavos: 1200, ocorrencia: false, devolvida: false, avaliacao: 5 };
+  const base: LinhaRelatorio = { numero: 1, tipo: 'ENTREGA', situacao: 'CONCLUIDA', criadoEm: '2026-11-26T10:00:00Z', aceitaEm: '2026-11-26T10:04:00Z', concluidaEm: '2026-11-26T10:34:00Z', entregador: 'Ana Souza', destino: 'Rua A, 1', volumes: 2, valorCentavos: 1200, taxaCentavos: 1500, ocorrencia: false, devolvida: false, avaliacao: 5 };
   it('soma, médias e grupos', () => {
     const r = resumoDoRelatorio([
       { ...base, dia: '2026-11-26' },
       { ...base, numero: 2, aceitaEm: '2026-11-26T10:10:00Z', concluidaEm: '2026-11-26T10:30:00Z', avaliacao: 4, dia: '2026-11-26' },
-      { ...base, numero: 3, situacao: 'CANCELADA', aceitaEm: null, concluidaEm: null, entregador: null, valorCentavos: 0, avaliacao: null, dia: '2026-11-27' },
+      { ...base, numero: 3, situacao: 'CANCELADA', aceitaEm: null, concluidaEm: null, entregador: null, valorCentavos: 0, taxaCentavos: 0, avaliacao: null, dia: '2026-11-27' },
     ]);
-    expect(r).toMatchObject({ total: 3, concluidas: 2, canceladas: 1, valorCentavos: 2400, minutosAteAceite: 7, minutosAteConcluir: 25 });
+    expect(r).toMatchObject({ total: 3, concluidas: 2, canceladas: 1, valorCentavos: 2400, taxasCentavos: 3000, minutosAteAceite: 7, minutosAteConcluir: 25 });
     expect(r.porEntregador).toEqual([{ nome: 'Ana Souza', chamadas: 2, concluidas: 2, valorCentavos: 2400, minutosAteConcluir: 25, avaliacao: 4.5 }]);
     expect(r.porDia).toEqual([{ dia: '2026-11-26', chamadas: 2, concluidas: 2 }, { dia: '2026-11-27', chamadas: 1, concluidas: 0 }]);
   });
@@ -62,6 +62,6 @@ describe('relatório', () => {
     expect(celulaCsv('Rua A; 1')).toBe('"Rua A; 1"');
     const csv = csvDoRelatorio([base], ROTULO_TIPO_CHAMADA, ROTULO_SITUACAO_CHAMADA, (iso) => iso.slice(0, 10));
     expect(csv.startsWith('﻿Nº;Serviço;')).toBe(true);
-    expect(csv).toContain('1;Entrega;Concluída;2026-11-26;2026-11-26;2026-11-26;Ana Souza;Rua A, 1;2;12,00;não;não;5');
+    expect(csv).toContain('1;Entrega;Concluída;2026-11-26;2026-11-26;2026-11-26;Ana Souza;Rua A, 1;2;15,00;12,00;não;não;5');
   });
 });

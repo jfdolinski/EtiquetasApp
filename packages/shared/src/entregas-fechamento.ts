@@ -129,6 +129,9 @@ export interface LinhaFechamento {
   cancelada: boolean;
   esperaCentavos?: number;
   devolucaoCentavos?: number;
+  /** Taxa de entrega e a parte do entregador nela (só para a empresa). */
+  taxaCentavos?: number;
+  percentualEntregador?: number;
 }
 
 export interface APagarEntregador {

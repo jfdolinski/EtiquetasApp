@@ -151,7 +151,7 @@ export class BalcaoService {
       where: { empresaId, criadoEm: { gte: de, lt: ate } },
       orderBy: { criadoEm: 'asc' },
       take: 20_000,
-      select: { numero: true, tipo: true, situacao: true, criadoEm: true, aceitaEm: true, concluidaEm: true, destino: true, origem: true, volumes: true, valorCentavos: true, extraCentavos: true, ocorrencia: true, devolucao: true, avaliacaoNota: true, cancelamentoPago: true, entregador: { select: { nome: true } } },
+      select: { numero: true, tipo: true, situacao: true, criadoEm: true, aceitaEm: true, concluidaEm: true, destino: true, origem: true, volumes: true, valorCentavos: true, extraCentavos: true, taxaCentavos: true, ocorrencia: true, devolucao: true, avaliacaoNota: true, cancelamentoPago: true, entregador: { select: { nome: true } } },
     });
     return lista.map((c) => {
       const destino = (c.tipo === 'ENTREGA' ? c.destino : c.origem) as unknown as ParadaChamada;
@@ -168,6 +168,7 @@ export class BalcaoService {
         destino: destino?.endereco ?? '',
         volumes: c.volumes,
         valorCentavos: valor,
+        taxaCentavos: c.situacao === 'CONCLUIDA' ? c.taxaCentavos : 0,
         ocorrencia: !!c.ocorrencia,
         devolvida: !!c.devolucao,
         avaliacao: c.avaliacaoNota,

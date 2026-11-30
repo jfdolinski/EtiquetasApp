@@ -106,6 +106,8 @@ import {
   TENTATIVAS_CODIGO,
   TIPOS_CHAMADA,
   valorDaChamada,
+  parteDoEntregador,
+  percentualDoEntregador,
   type ChamadaEntregador,
   type ChamadaResumo,
   type ElegivelOferta,
@@ -333,8 +335,11 @@ export class ChamadasService implements OnApplicationBootstrap, OnModuleDestroy 
     const clientes = c.tipo === 'ENTREGA' ? [c.destino, ...extras] : [pontoDoCliente(c.tipo, c.origem, c.destino)];
     const adicionais = adicionaisQueValem(cfg.adicionais, valorTabelaCentavos, momentoNoFuso(new Date(), config().fusoHorario), clientes);
     const bruto = valorTabelaCentavos + totalDosAdicionais(adicionais);
-    const valorCentavos = comMinimo(bruto, await this.empresas.valorMinimo());
-    return { ...rota, valorTabelaCentavos, adicionais, valorCentavos, minimoAplicado: valorCentavos > bruto };
+    // A taxa de entrega (com o mínimo da plataforma) e a parte do entregador nela.
+    const taxaCentavos = comMinimo(bruto, await this.empresas.valorMinimo());
+    const percentualEntregador = percentualDoEntregador(cfg.precos[c.tipo]);
+    const valorCentavos = parteDoEntregador(taxaCentavos, percentualEntregador);
+    return { ...rota, valorTabelaCentavos, adicionais, taxaCentavos, percentualEntregador, valorCentavos, minimoAplicado: taxaCentavos > bruto };
   }
 
   async criar(empresaId: string, dto: NovaChamadaDto, autorId: string | null, extra: { referenciaExterna?: string | null; aberturaPor?: string } = {}): Promise<ChamadaResumo> {
@@ -371,6 +376,8 @@ export class ChamadasService implements OnApplicationBootstrap, OnModuleDestroy 
           segundos: previa.segundos,
           estimada: previa.estimada,
           valorCentavos: previa.valorCentavos,
+          taxaCentavos: previa.taxaCentavos,
+          percentualEntregador: previa.percentualEntregador,
           serieEsperada: c.serieEsperada,
           observacao: c.observacao,
           codigoConfirmacao: novoCodigo(),
@@ -407,7 +414,7 @@ export class ChamadasService implements OnApplicationBootstrap, OnModuleDestroy 
         }
         await tx.paradaExtraChamada.create({ data: { chamadaId: criada.id, ordem: i + 1, parada: limpa(p) as never, codigoConfirmacao: novoCodigo(), rastreioHash: r.rastreioHash, rastreioCifrado: r.rastreioCifrado, pedidoId: p.pedidoId ?? null, pedidoErp: erpDaParada?.codigo ?? null } });
       }
-      await this.auditoria.registrar({ empresaId, usuarioId: autorId, acao: 'entrega.chamada.abrir', entidade: 'ChamadaEntrega', entidadeId: criada.id, detalhes: { tipo: c.tipo, valorCentavos: previa.valorCentavos, paradas: 1 + (dto.paradasExtras?.length ?? 0), coletas: 1 + (dto.coletasExtras?.length ?? 0), adicionais: previa.adicionais } as never }, tx);
+      await this.auditoria.registrar({ empresaId, usuarioId: autorId, acao: 'entrega.chamada.abrir', entidade: 'ChamadaEntrega', entidadeId: criada.id, detalhes: { tipo: c.tipo, valorCentavos: previa.valorCentavos, taxaCentavos: previa.taxaCentavos, percentualEntregador: previa.percentualEntregador, paradas: 1 + (dto.paradasExtras?.length ?? 0), coletas: 1 + (dto.coletasExtras?.length ?? 0), adicionais: previa.adicionais } as never }, tx);
       return criada.id;
     });
     const { direcionamento } = await this.empresas.config(empresaId);
@@ -491,6 +498,8 @@ export class ChamadasService implements OnApplicationBootstrap, OnModuleDestroy 
       metros: c.metros,
       estimada: c.estimada,
       valorCentavos: c.valorCentavos,
+      taxaCentavos: c.taxaCentavos,
+      percentualEntregador: c.percentualEntregador,
       serieEsperada: c.serieEsperada,
       serieColetada: c.serieColetada,
       observacao: c.observacao,

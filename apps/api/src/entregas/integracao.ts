@@ -396,6 +396,7 @@ export class IntegracaoService implements OnApplicationBootstrap, OnModuleDestro
       situacao: c.situacao as SituacaoChamada,
       situacaoTexto: textoParaCliente(c.tipo as TipoChamada, c.situacao as SituacaoChamada),
       valorCentavos: c.valorCentavos,
+      taxaCentavos: c.taxaCentavos,
       paradaAtual: c.paradaAtual,
       paradas: 1 + c._count.paradas,
       entregador: c.entregador ? { nome: primeiroNome(c.entregador.nome), veiculo: ROTULO_VEICULO[c.entregador.veiculo as TipoVeiculo] ?? c.entregador.veiculo, placa: c.entregador.placa } : null,

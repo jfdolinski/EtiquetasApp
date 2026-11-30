@@ -135,6 +135,11 @@ function RegistrarPagamento({ a, aoFechar }: { a: APagarEntregador; aoFechar: ()
               <span className="flex-1">
                 Nº {l.numero} · {ROTULO_TIPO_CHAMADA[l.tipo]} · {dataBr(l.concluidaEm)} · {l.destino}
                 {l.cancelada && <span className="block text-xs text-amber-800">Cancelada depois do aceite: taxa de deslocamento</span>}
+                {!l.cancelada && l.percentualEntregador !== undefined && l.percentualEntregador < 100 && (
+                  <span className="block text-xs text-slate-500">
+                    {l.percentualEntregador} % da taxa de entrega de {formatarCentavos(l.taxaCentavos ?? 0)}
+                  </span>
+                )}
                 {l.extraCentavos > 0 && <span className="block text-xs text-slate-500">Extra {formatarCentavos(l.extraCentavos)}: {l.extraMotivo}</span>}
                 {(l.esperaCentavos ?? 0) > 0 && <span className="block text-xs text-slate-500">Inclui espera de {formatarCentavos(l.esperaCentavos!)}</span>}
                 {(l.devolucaoCentavos ?? 0) > 0 && <span className="block text-xs text-slate-500">Inclui volta à origem de {formatarCentavos(l.devolucaoCentavos!)}</span>}

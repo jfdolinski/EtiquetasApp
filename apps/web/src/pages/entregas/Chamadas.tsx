@@ -346,8 +346,12 @@ export function NovaChamadaModal({ config, mapa, aoFechar, aoCriar, rascunho, er
                 Distância: <strong>{formatarKm(previa.data.metros)}</strong>
                 {previa.data.estimada && <span className="text-slate-500"> (estimada)</span>} · cerca de {Math.max(1, Math.round(previa.data.segundos / 60))} min
               </div>
-              <div className="text-lg font-semibold">Valor para o entregador: {formatarCentavos(previa.data.valorCentavos)}</div>
-              {previa.data.minimoAplicado && <div className="text-xs text-slate-600">Valor mínimo por chamada da plataforma.</div>}
+              <div data-testid="previa-taxa">Taxa de entrega: <strong>{formatarCentavos(previa.data.taxaCentavos)}</strong></div>
+              <div className="text-lg font-semibold">
+                Valor para o entregador: {formatarCentavos(previa.data.valorCentavos)}
+                {previa.data.percentualEntregador < 100 && <span className="text-sm font-normal text-slate-600"> ({previa.data.percentualEntregador} % da taxa)</span>}
+              </div>
+              {previa.data.minimoAplicado && <div className="text-xs text-slate-600">Taxa mínima por chamada da plataforma.</div>}
               {previa.data.adicionais.length > 0 && (
                 <div className="text-xs text-slate-600" data-testid="previa-adicionais">
                   Tabela {formatarCentavos(previa.data.valorTabelaCentavos)}
@@ -469,8 +473,14 @@ function DetalheChamada({ id, mapa, gerencia, aoFechar }: { id: string; mapa: Co
           <div className="space-y-4 text-sm">
             <div className="flex flex-wrap items-center gap-3">
               <Selo cor={COR_SITUACAO[c.situacao]}>{ROTULO_SITUACAO_CHAMADA[c.situacao]}</Selo>
-              <span className="font-semibold">{formatarCentavos(c.valorCentavos)}</span>
-              {c.adicionais.length > 0 && <span className="text-xs text-slate-500">(inclui {c.adicionais.map((a) => `${a.nome} ${formatarCentavos(a.centavos)}`).join(', ')})</span>}
+              <span className="font-semibold" title="O que o entregador recebe">{formatarCentavos(c.valorCentavos)}</span>
+              {!c.cancelamentoPago && c.taxaCentavos > 0 && (
+                <span className="text-xs text-slate-500" data-testid="taxa-chamada">
+                  taxa de entrega {formatarCentavos(c.taxaCentavos)}
+                  {c.adicionais.length > 0 ? ` (inclui ${c.adicionais.map((a) => `${a.nome} ${formatarCentavos(a.centavos)}`).join(', ')})` : ''}
+                  {c.percentualEntregador < 100 ? `, entregador recebe ${c.percentualEntregador} %` : ''}
+                </span>
+              )}
               {(c.esperaCentavos > 0 || c.devolucao) && (
                 <span className="text-xs text-slate-500" data-testid="valor-extras">
                   (inclui {[c.esperaCentavos > 0 ? `espera de ${c.esperaMinutos} min ${formatarCentavos(c.esperaCentavos)}` : '', c.devolucao ? `volta à origem ${formatarCentavos(c.devolucao.valorCentavos)}` : ''].filter(Boolean).join(', ')})

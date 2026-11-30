@@ -132,3 +132,28 @@ describe('etapas da chamada', () => {
     await expect(s.avancar('e1', 'c1', { para: 'NA_COLETA', ...SE })).rejects.toBeInstanceOf(ConflictException);
   });
 });
+
+describe('taxa de entrega e parte do entregador', () => {
+  beforeAll(() => {
+    process.env.JWT_SECRET ??= 'x'.repeat(32);
+    process.env.DATABASE_URL ??= 'postgresql://x';
+    process.env.CHAVE_CRIPTOGRAFIA ??= Buffer.alloc(32, 7).toString('base64');
+  });
+  const montarPrevia = (percentualEntregador: number | undefined, minimo = 0) => {
+    const precos = { ENTREGA: { baseCentavos: 1000, porKmCentavos: 0, kmIncluso: 5, ...(percentualEntregador === undefined ? {} : { percentualEntregador }) } };
+    const empresas = { config: jest.fn(async () => ({ precos, adicionais: { horarios: [], regioes: [] } })), valorMinimo: jest.fn(async () => minimo) };
+    const mapas = { rotaPorPontos: jest.fn(async () => ({ metros: 3000, segundos: 600, estimada: true })) };
+    return new ChamadasService({} as PrismaService, {} as AuditoriaService, mapas as unknown as MapasService, empresas as unknown as EntregasEmpresaService, {} as DirecionamentoService, {} as never);
+  };
+  const nova = { tipo: 'ENTREGA' as const, origem: parada(SE), destino: { ...parada(PAULISTA), contato: 'Ana' }, serieEsperada: null, observacao: '' };
+
+  it('o entregador recebe o percentual da taxa', async () => {
+    expect(await montarPrevia(50).previa('emp', nova)).toMatchObject({ taxaCentavos: 1000, percentualEntregador: 50, valorCentavos: 500 });
+    expect(await montarPrevia(90).previa('emp', nova)).toMatchObject({ taxaCentavos: 1000, valorCentavos: 900 });
+  });
+
+  it('tabela sem o percentual = 100 %; o mínimo da plataforma vale para a taxa', async () => {
+    expect(await montarPrevia(undefined).previa('emp', nova)).toMatchObject({ taxaCentavos: 1000, percentualEntregador: 100, valorCentavos: 1000 });
+    expect(await montarPrevia(50, 1500).previa('emp', nova)).toMatchObject({ taxaCentavos: 1500, valorCentavos: 750, minimoAplicado: true });
+  });
+});
