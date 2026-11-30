@@ -213,6 +213,8 @@ export interface PedidoErpResumo {
 
 /** Para abrir a chamada à mão: o lado do cliente sem ponto vem com lat e lon 0; sem base da empresa, nulo. */
 export interface RascunhoPedidoErp {
+  /** FarmaERP agendada: quando agendar a coleta (nulo = agora). */
+  agendadaPara?: string | null;
   pedidoErpId: string;
   codigo: string;
   tipo: TipoChamada;

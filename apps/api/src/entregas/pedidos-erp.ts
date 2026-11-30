@@ -2,6 +2,7 @@ import { BadRequestException, Body, ConflictException, Controller, Get, HttpCode
 import { Prisma } from '@prisma/client';
 import { IsBoolean, IsInt, IsOptional, IsUUID } from 'class-validator';
 import {
+  agendamentoDaVenda,
   CONFIG_PEDIDOS_ERP_PADRAO,
   DIAS_PEDIDOS_ERP,
   LIMITE_LINHAS_PEDIDOS_ERP,
@@ -187,7 +188,7 @@ export class PedidosErpService implements OnApplicationBootstrap, OnModuleDestro
     const cliente: ParadaChamada = { lat: ponto?.lat ?? 0, lon: ponto?.lon ?? 0, endereco: d.endereco, contato: d.cliente, telefone: d.telefone, instrucoes: d.observacao };
     const empresa: ParadaChamada | null = base ? { lat: base.lat, lon: base.lon, endereco: base.endereco || 'Empresa', contato: '', telefone: '', instrucoes: '' } : null;
     const entrega = d.tipo === 'ENTREGA';
-    return { codigo: d.codigo, tipo: d.tipo, origem: entrega ? empresa : cliente, destino: entrega ? cliente : empresa, serieEsperada: d.serie, observacao: d.farmaerp ? rotuloDaVenda(d.farmaerp.venda) : `Pedido ${d.codigo} do ERP`, pedidoErpId: l.id };
+    return { codigo: d.codigo, tipo: d.tipo, origem: entrega ? empresa : cliente, destino: entrega ? cliente : empresa, serieEsperada: d.serie, observacao: d.farmaerp ? rotuloDaVenda(d.farmaerp.venda) : `Pedido ${d.codigo} do ERP`, pedidoErpId: l.id, agendadaPara: d.farmaerp ? agendamentoDaVenda(d.farmaerp, new Date()) : null };
   }
 
   async geocodificar(endereco: string) {
@@ -275,7 +276,7 @@ export class PedidosErpService implements OnApplicationBootstrap, OnModuleDestro
       if (!r.origem || !r.destino) return void (await anotar('Marque o ponto de partida em Entregas > Configuração e chame à mão.'));
       const cliente = r.tipo === 'ENTREGA' ? r.destino : r.origem;
       if (cliente.lat === 0 && cliente.lon === 0) return void (await anotar('Endereço não achado no mapa: chame à mão e marque o ponto.'));
-      await this.chamadas.criar(empresaId, { tipo: r.tipo, origem: r.origem, destino: r.destino, serieEsperada: r.serieEsperada, observacao: r.observacao, distribuir: true, pedidoErpId: r.pedidoErpId } as never, autorId);
+      await this.chamadas.criar(empresaId, { tipo: r.tipo, origem: r.origem, destino: r.destino, serieEsperada: r.serieEsperada, observacao: r.observacao, distribuir: true, pedidoErpId: r.pedidoErpId, agendadaPara: r.agendadaPara ?? null } as never, autorId);
     } catch (e) {
       this.log.warn(`Pedido ${p.codigo} do ERP: ${(e as Error).message}`);
       await anotar(`Entregador não chamado: ${(e as Error).message}`).catch(() => undefined);

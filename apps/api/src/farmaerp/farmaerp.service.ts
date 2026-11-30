@@ -24,6 +24,8 @@ import {
   statusDoAck,
   STATUS_FINAIS_FARMAERP,
   statusParaFarmaerp,
+  estadoDoAviso,
+  romaneioParaFarmaerp,
   formatarCnpj,
   urlDoWebhookFarmaerp,
   vendaDaEntrega,
@@ -199,12 +201,12 @@ export class FarmaerpService implements OnApplicationBootstrap, OnModuleDestroy 
   private async estado(l: { codigo: string; chamadaId: string | null; canceladoEm: Date | null }): Promise<EstadoEntregaFarmaerp> {
     if (l.canceladoEm) return { cancelada: true, chamada: null };
     if (!l.chamadaId) return { cancelada: false, chamada: null };
-    const c = await this.prisma.chamadaEntrega.findUnique({ where: { id: l.chamadaId }, select: { id: true, situacao: true, entregadorId: true, coletadaEm: true, devolucao: true, pedidoErp: true, paradaAtual: true } });
+    const c = await this.prisma.chamadaEntrega.findUnique({ where: { id: l.chamadaId }, select: { id: true, numero: true, situacao: true, entregadorId: true, coletadaEm: true, devolucao: true, pedidoErp: true, paradaAtual: true, entregador: { select: { nome: true } } } });
     if (!c) return { cancelada: false, chamada: null };
     const parada = c.pedidoErp === l.codigo ? null : await this.prisma.paradaExtraChamada.findFirst({ where: { chamadaId: c.id, pedidoErp: l.codigo }, select: { entregueEm: true } });
     return {
       cancelada: false,
-      chamada: { situacao: c.situacao, comEntregador: !!c.entregadorId, coletada: !!c.coletadaEm, devolvida: !!c.devolucao, // O destino principal (ordem 0) foi entregue quando a chamada passou para a parada seguinte.
+      chamada: { numero: c.numero, entregadorNome: c.entregador?.nome ?? null, situacao: c.situacao, comEntregador: !!c.entregadorId, coletada: !!c.coletadaEm, devolvida: !!c.devolucao, // O destino principal (ordem 0) foi entregue quando a chamada passou para a parada seguinte.
       entregue: parada ? !!parada.entregueEm : c.paradaAtual > 0 || (c.situacao === 'CONCLUIDA' && !c.devolucao) },
     };
   }
@@ -377,16 +379,21 @@ export class FarmaerpService implements OnApplicationBootstrap, OnModuleDestroy 
     let n = 0;
     for (const loja of lojas) {
       const entregas = await this.prisma.pedidoErpEntrega.findMany({
-        where: { empresaId: loja.empresaId, origem: 'FARMAERP', criadoEm: { gte: new Date(agora.getTime() - DIAS_ACOMPANHAR * DIA_MS) }, OR: [{ webhookEstado: null }, { webhookEstado: { notIn: STATUS_FINAIS_FARMAERP } }] },
+        // `webhook_estado` é "situação|romaneio|entregador" (ou só a situação, gravado antes da versão 2).
+        where: { empresaId: loja.empresaId, origem: 'FARMAERP', criadoEm: { gte: new Date(agora.getTime() - DIAS_ACOMPANHAR * DIA_MS) }, OR: [{ webhookEstado: null }, { AND: STATUS_FINAIS_FARMAERP.map((s) => ({ NOT: { webhookEstado: { startsWith: s } } })) }] },
         take: 300,
       });
       for (const l of entregas) {
-        const status = statusParaFarmaerp(await this.estado(l));
-        if (!status || status === l.webhookEstado) continue;
+        const estado = await this.estado(l);
+        const status = statusParaFarmaerp(estado);
+        if (!status) continue;
+        const romaneio = romaneioParaFarmaerp(estado);
+        const novo = estadoDoAviso(status, romaneio);
+        if (novo === l.webhookEstado) continue;
         await this.prisma.$transaction(async (tx) => {
-          const { count } = await tx.pedidoErpEntrega.updateMany({ where: { id: l.id, webhookEstado: l.webhookEstado }, data: { webhookEstado: status } });
+          const { count } = await tx.pedidoErpEntrega.updateMany({ where: { id: l.id, webhookEstado: l.webhookEstado }, data: { webhookEstado: novo } });
           if (!count) return;
-          const corpo = { event: 'delivery.status', delivery_id: l.externoId, status: status as StatusEntregaFarmaerp, at: new Date().toISOString() };
+          const corpo = { event: 'delivery.status', delivery_id: l.externoId, status: status as StatusEntregaFarmaerp, at: new Date().toISOString(), ...(romaneio ? { route: romaneio } : {}) };
           await tx.envioFarmaerp.updateMany({ where: { integracaoId: loja.id, evento: 'delivery.status', enviadoEm: null, falhouEm: null, corpo: { contains: `"delivery_id":"${l.externoId}"` } }, data: { falhouEm: agora, ultimoErro: 'Trocado por uma situação mais nova.' } });
           await tx.envioFarmaerp.create({ data: { integracaoId: loja.id, evento: 'delivery.status', corpo: JSON.stringify(corpo), proximaEm: agora } });
           n++;

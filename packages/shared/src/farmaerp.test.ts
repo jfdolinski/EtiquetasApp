@@ -13,7 +13,7 @@ import {
   statusParaFarmaerp,
   urlDoWebhookFarmaerp,
   vendaDaEntrega,
-  type EntregaFarmaerp, problemaNoCnpjFarmaerp, lerAvisoDoFarmaerp , paginaDeProdutosFarmaerp, erroDosProdutosFarmaerp, urlDosProdutosFarmaerp, problemaNoAndamentoFarmaerp, problemaNaTaxaFarmaerp, comCategoriaGeral } from './farmaerp';
+  type EntregaFarmaerp, problemaNoCnpjFarmaerp, lerAvisoDoFarmaerp , paginaDeProdutosFarmaerp, erroDosProdutosFarmaerp, urlDosProdutosFarmaerp, problemaNoAndamentoFarmaerp, problemaNaTaxaFarmaerp, comCategoriaGeral, vendaDaEntrega, observacaoDaEntrega, problemaNaEntregaFarmaerp, textoDoPagamentoFarmaerp, agendamentoDaVenda, romaneioParaFarmaerp, estadoDoAviso } from './farmaerp';
 
 const entrega = (e: Partial<EntregaFarmaerp> = {}): EntregaFarmaerp => ({
   id: '0195f3a0-0000-7000-8000-000000000001',
@@ -64,8 +64,8 @@ describe('entrega do FarmaERP', () => {
 
   it('guarda a venda e monta a observação do entregador sem os itens', () => {
     expect(vendaDaEntrega(entrega())).toMatchObject({ venda: '3-000042', totalCentavos: 5780, itens: [{ descricao: 'DIPIRONA 500MG C/10 COMP', quantidade: '2' }], pago: true, cobrarCentavos: 0 });
-    expect(observacaoDaEntrega(entrega())).toBe('Interfone quebrado');
-    expect(observacaoDaEntrega(entrega({ paid: false, amount_to_collect: '25.50', note: null }))).toBe('Cobrar na entrega: R$ 25,50');
+    expect(observacaoDaEntrega(entrega())).toBe('Já pago na loja, nada a cobrar. Interfone quebrado');
+    expect(observacaoDaEntrega(entrega({ paid: false, amount_to_collect: '25.50', note: null }))).toBe('Cobrar na entrega: R$ 25,50.');
   });
 });
 
@@ -73,7 +73,7 @@ describe('status para o webhook', () => {
   const ch = (c: Partial<NonNullable<Parameters<typeof statusParaFarmaerp>[0]['chamada']>> = {}) => ({ cancelada: false, chamada: { situacao: 'ACEITA', comEntregador: true, coletada: false, devolvida: false, entregue: false, ...c } });
   it('segue a chamada', () => {
     expect(statusParaFarmaerp({ cancelada: false, chamada: null })).toBeNull();
-    expect(statusParaFarmaerp(ch({ situacao: 'ABERTA', comEntregador: false }))).toBeNull();
+    expect(statusParaFarmaerp(ch({ situacao: 'ABERTA', comEntregador: false }))).toBe('assigned');
     expect(statusParaFarmaerp(ch())).toBe('accepted');
     expect(statusParaFarmaerp(ch({ situacao: 'NA_COLETA' }))).toBe('accepted');
     expect(statusParaFarmaerp(ch({ situacao: 'COLETADA', coletada: true }))).toBe('out_for_delivery');
@@ -237,5 +237,61 @@ describe('versão 2: andamento, taxa e erros da lista', () => {
     expect(erroDosProdutosFarmaerp(404)).toMatch(/ainda não tem a rota/);
     expect(erroDosProdutosFarmaerp(422, 'FA005')).toMatch(/erro do Flow/);
     expect(erroDosProdutosFarmaerp(503)).toMatch(/próxima atualização/);
+  });
+});
+
+describe('versão 2: criação da entrega e romaneio', () => {
+  const base = {
+    id: '0195f3a0-0000-7000-8000-000000000001',
+    sale: { code: '3-000042', sold_at: '2026-11-29T14:03:00-03:00', total: '65.30', items: [{ description: 'DIPIRONA', quantity: '2' }] },
+    recipient: { name: 'Maria Exemplo', phone: '41999990000' },
+    address: 'Rua das Flores, 100 - Centro',
+    paid: false,
+    amount_to_collect: '65.30',
+  };
+  const v2 = {
+    ...base,
+    reference: 'Portão azul',
+    note: 'Interfone quebrado',
+    mode: 'express' as const,
+    fee: '7.50',
+    payment: { on_delivery: true, methods: [{ method: 'cash' as const, amount: '35.30' }, { method: 'credit_card' as const, amount: '30.00' }], change_for: '50.00', change_out: '14.70' },
+  };
+
+  it('aceita a versão 1 e a 2, e recusa o que vem fora do formato', () => {
+    expect(problemaNaEntregaFarmaerp(base)).toBeNull();
+    expect(problemaNaEntregaFarmaerp(v2)).toBeNull();
+    expect(problemaNaEntregaFarmaerp({ ...v2, mode: 'drone' })).toBe('INVALID_MODE');
+    expect(problemaNaEntregaFarmaerp({ ...v2, mode: 'scheduled' })).toBe('INVALID_SCHEDULED_FOR');
+    expect(problemaNaEntregaFarmaerp({ ...v2, fee: '7,50' })).toBe('INVALID_FEE');
+    expect(problemaNaEntregaFarmaerp({ ...v2, payment: { ...v2.payment, methods: [{ method: 'boleto', amount: '1.00' }] } })).toBe('INVALID_PAYMENT');
+    expect(problemaNaEntregaFarmaerp({ ...v2, campoNovo: { qualquer: 1 } })).toBeNull();
+  });
+
+  it('o pagamento em palavras, para o entregador', () => {
+    expect(observacaoDaEntrega(v2 as never)).toBe('Entrega expressa. O cliente vai pagar R$ 35,30 em dinheiro e R$ 30,00 no cartão de crédito. Leve R$ 14,70 de troco (troco para R$ 50,00). Referência: Portão azul. Interfone quebrado');
+    const pago = { ...base, paid: true, amount_to_collect: '0.00', mode: 'normal' as const, fee: '0.00', payment: { on_delivery: false, methods: [] } };
+    expect(observacaoDaEntrega(pago as never)).toBe('Já pago na loja, nada a cobrar.');
+    expect(observacaoDaEntrega(base as never)).toBe('Cobrar na entrega: R$ 65,30.');
+    const pix = vendaDaEntrega({ ...base, payment: { on_delivery: true, methods: [{ method: 'pix', amount: '65.30' }] } } as never);
+    expect(textoDoPagamentoFarmaerp(pix)).toBe('O cliente vai pagar R$ 65,30 no Pix.');
+  });
+
+  it('agendada: a coleta 30 min antes, se der a antecedência', () => {
+    const agora = new Date('2026-11-30T12:00:00Z');
+    expect(agendamentoDaVenda({ agendadaPara: '2026-11-30T15:00:00.000Z' }, agora)).toBe('2026-11-30T14:30:00.000Z');
+    expect(agendamentoDaVenda({ agendadaPara: '2026-11-30T12:40:00.000Z' }, agora)).toBeNull();
+    expect(agendamentoDaVenda({ agendadaPara: null }, agora)).toBeNull();
+    expect(vendaDaEntrega({ ...base, mode: 'scheduled', scheduled_for: '2026-11-30T12:00:00-03:00' } as never).agendadaPara).toBe('2026-11-30T15:00:00.000Z');
+  });
+
+  it('romaneio no aviso: a chamada e o entregador; mudou, avisa de novo', () => {
+    const estado = (c: Record<string, unknown>) => ({ cancelada: false, chamada: { situacao: 'ABERTA', comEntregador: false, coletada: false, devolvida: false, entregue: false, numero: 12, entregadorNome: null, ...c } });
+    expect(romaneioParaFarmaerp(estado({}))).toEqual({ code: 'C-12' });
+    expect(romaneioParaFarmaerp(estado({ situacao: 'ACEITA', comEntregador: true, entregadorNome: 'Carlos Exemplo' }))).toEqual({ code: 'C-12', driver: 'Carlos Exemplo' });
+    expect(romaneioParaFarmaerp(estado({ situacao: 'CANCELADA' }))).toBeNull();
+    expect(estadoDoAviso('assigned', { code: 'C-12' })).toBe('assigned|C-12|');
+    expect(estadoDoAviso('accepted', { code: 'C-12', driver: 'Carlos' })).not.toBe(estadoDoAviso('accepted', { code: 'C-12', driver: 'Ana' }));
+    expect(estadoDoAviso('cancelled', null)).toBe('cancelled');
   });
 });

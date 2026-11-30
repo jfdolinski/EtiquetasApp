@@ -212,6 +212,13 @@ function EtiquetaDeColeta({ c, gerencia }: { c: ChamadaResumo; gerencia: boolean
   );
 }
 
+/** ISO → valor do campo datetime-local, no fuso do navegador. */
+function paraCampoDataHora(iso: string): string {
+  const d = new Date(iso);
+  const p = (n: number) => String(n).padStart(2, '0');
+  return `${d.getFullYear()}-${p(d.getMonth() + 1)}-${p(d.getDate())}T${p(d.getHours())}:${p(d.getMinutes())}`;
+}
+
 export function NovaChamadaModal({ config, mapa, aoFechar, aoCriar, rascunho, erp, juntos }: { config: ConfigEntregasEmpresa; mapa: ConfigMapa; aoFechar: () => void; aoCriar: (id: string) => void; rascunho?: RascunhoDoPedido; erp?: RascunhoPedidoErp; juntos?: RascunhoJuntos }) {
   const cliente = useQueryClient();
   const [tipo, setTipo] = useState<TipoChamada>(erp?.tipo ?? 'ENTREGA');
@@ -226,8 +233,9 @@ export function NovaChamadaModal({ config, mapa, aoFechar, aoCriar, rascunho, er
   const [observacao, setObservacao] = useState(juntos?.observacao ?? erp?.observacao ?? rascunho?.observacao ?? '');
   const primeira = useRef(true);
   const [distribuir, setDistribuir] = useState(config.direcionamento.automatico);
-  const [agendar, setAgendar] = useState(false);
-  const [quando, setQuando] = useState('');
+  // Venda agendada no FarmaERP: a coleta já vem marcada (30 min antes do horário do cliente).
+  const [agendar, setAgendar] = useState(!!erp?.agendadaPara);
+  const [quando, setQuando] = useState(() => (erp?.agendadaPara ? paraCampoDataHora(erp.agendadaPara) : ''));
 
   // Coleta e devolução: buscar no cliente e trazer para a empresa.
   useEffect(() => {

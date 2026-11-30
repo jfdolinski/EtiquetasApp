@@ -17,7 +17,7 @@ import {
   type RascunhoPedidoErp,
   type SituacaoPedidoErp,
 } from '@etiquetas/shared';
-import { formatarCentavos, rotuloDaVenda } from '@etiquetas/shared';
+import { formatarCentavos, rotuloDaVenda, textoDoPagamentoFarmaerp } from '@etiquetas/shared';
 import { api } from '../../api';
 import { useAuth } from '../../auth';
 import { Alerta, Botao, Campo, formatarData, Selecao, Selo, Tabela } from '../../components/ui';
@@ -88,8 +88,13 @@ export function PedidosErp({ config, mapa, abrirChamada }: { config: ConfigEntre
                           ))}
                         </ul>
                         <div>Total {formatarCentavos(x.farmaerp.totalCentavos)}{x.farmaerp.pago ? ', pago no balcão' : `, cobrar ${formatarCentavos(x.farmaerp.cobrarCentavos)}`}</div>
+                        {x.farmaerp.taxaCentavos != null && <div>Taxa de entrega cobrada: {formatarCentavos(x.farmaerp.taxaCentavos)}</div>}
+                        <div data-testid="pagamento-farmaerp">{textoDoPagamentoFarmaerp(x.farmaerp)}</div>
+                        {x.farmaerp.referencia && <div>Referência: {x.farmaerp.referencia}</div>}
                       </details>
                     )}
+                    {x.farmaerp?.modo === 'express' && <Selo cor="amarelo">Expressa</Selo>}
+                    {x.farmaerp?.agendadaPara && <Selo cor="cinza">Agendada para {formatarData(x.farmaerp.agendadaPara)}</Selo>}
                     {x.farmaerp?.cancelada && <Selo cor="cinza">Venda cancelada</Selo>}
                     {x.farmaerp?.baixadaEm ? <Selo cor="verde">Baixada no caixa</Selo> : x.farmaerp?.notaAutorizadaEm ? <Selo cor="verde">Nota autorizada</Selo> : null}
                   </td>

@@ -91,7 +91,9 @@ por filial: a FE-1 de uma filial não tem nada a ver com a FE-1 de outra.
 - Daí em diante segue o caminho de qualquer pedido do ERP: Juntar pedidos, Roteirizar, entregador e rastro.
 
 **O que cada um vê.**
-- O entregador vê o recado (`note`) e, quando a venda não foi paga, o valor a cobrar.
+- O entregador vê, nas instruções do cliente: "Entrega expressa." (no modo `express`), o pagamento em palavras, a referência e o recado. Exemplo: "O cliente vai pagar R$ 35,30 em dinheiro e R$ 30,00 no cartão de crédito. Leve R$ 14,70 de troco (troco para R$ 50,00)." Paga na loja: "Já pago na loja, nada a cobrar." Venda sem `payment` (versão 1): o valor a cobrar, como antes.
+- **Versão 2 na criação:** `reference`, `mode`, `scheduled_for`, `fee` e `payment` são opcionais (o FarmaERP antigo segue funcionando), mas o que vier precisa estar no formato (422 `INVALID_MODE`, `INVALID_SCHEDULED_FOR`, `INVALID_FEE`, `INVALID_PAYMENT`, `INVALID_REFERENCE`). Campos desconhecidos são ignorados. Pedidos do ERP mostra a taxa cobrada, o pagamento, a referência e os selos Expressa e Agendada.
+- **Agendada:** a chamada nasce agendada para 30 minutos antes de `scheduled_for`, e a distribuição começa meia hora antes disso, como em qualquer chamada agendada. Se não der os 15 minutos de antecedência que a chamada agendada exige, o entregador é chamado na hora. Chamando à mão, a tela já vem com o agendamento marcado.
 - Os itens da venda (nomes de remédios) aparecem só para a empresa, em Pedidos do ERP. Não vão para a chamada, para o entregador nem para o rastreio.
 
 **Cancelamento.**
@@ -225,13 +227,16 @@ Os dois são calculados na hora de cada tentativa, sobre o corpo exato que vai n
 
   | Status | Quando |
   | --- | --- |
+  | `assigned` | Versão 2: a entrega entrou numa chamada, ainda sem entregador. |
   | `accepted` | Um entregador aceitou. |
   | `out_for_delivery` | O entregador coletou. |
   | `delivered` | Esta entrega foi feita, inclusive como parada de uma chamada com vários pedidos. |
   | `failed` | Houve devolução à loja. |
   | `cancelled` | O FarmaERP cancelou, ou a empresa ignorou a entrega. |
 
-  Se o entregador desiste, ou a empresa cancela a chamada e a venda volta a esperar outro entregador, nada é avisado. Cada status vai uma vez. Uma situação que passa mais rápido que o relógio (5 s) pode não ser avisada: o FarmaERP recebe a seguinte, por exemplo `delivered` sem o `out_for_delivery` antes. Status novo aposenta o anterior que ainda não tinha saído, para não chegar fora de ordem.
+  **Romaneio (versão 2):** cada aviso leva `route`, com `code` = a chamada (`C-12`) e `driver` = o nome do entregador, quando há. A mesma situação vai de novo quando a chamada ou o entregador mudam (`webhook_estado` guarda `situação|chamada|entregador`). Sem chamada (cancelada), o aviso vai sem `route`.
+
+  Se o entregador desiste, ou a empresa cancela a chamada e a venda volta a esperar outro entregador, a situação não volta atrás. Cada status vai uma vez para a mesma chamada e o mesmo entregador. Uma situação que passa mais rápido que o relógio (5 s) pode não ser avisada: o FarmaERP recebe a seguinte, por exemplo `delivered` sem o `out_for_delivery` antes. Status novo aposenta o anterior que ainda não tinha saído, para não chegar fora de ordem.
 
 - **`order.created`:** um aviso para cada pedido novo da filial. O FarmaERP busca o pedido pela rota de pedidos.
 

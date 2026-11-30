@@ -52,14 +52,34 @@ export interface ItemVendaFarmaerp {
   quantity: string;
 }
 
+export const FORMAS_PAGAMENTO_FARMAERP = ['cash', 'credit_card', 'debit_card', 'pix'] as const;
+export type FormaPagamentoFarmaerp = (typeof FORMAS_PAGAMENTO_FARMAERP)[number];
+export const ROTULO_FORMA_FARMAERP: Record<FormaPagamentoFarmaerp, string> = { cash: 'em dinheiro', credit_card: 'no cartão de crédito', debit_card: 'no cartão de débito', pix: 'no Pix' };
+export const MODOS_FARMAERP = ['normal', 'express', 'scheduled'] as const;
+export type ModoFarmaerp = (typeof MODOS_FARMAERP)[number];
+
 export interface EntregaFarmaerp {
   id: string;
   sale: { code: string; sold_at: string; total: string; items: ItemVendaFarmaerp[] };
   recipient?: { name?: string | null; phone?: string | null } | null;
   address: string;
+  /** Versão 2: ponto de referência. */
+  reference?: string | null;
   note?: string | null;
+  /** Versão 2 (sem o campo, normal). */
+  mode?: ModoFarmaerp;
+  scheduled_for?: string | null;
+  /** Versão 2: taxa de entrega cobrada na venda. */
+  fee?: string;
   paid: boolean;
   amount_to_collect: string;
+  /** Versão 2: como o cliente paga. */
+  payment?: {
+    on_delivery: boolean;
+    methods: { method: FormaPagamentoFarmaerp; amount: string }[];
+    change_for?: string | null;
+    change_out?: string | null;
+  };
 }
 
 /** O que o Flow guarda da venda (em `dados.farmaerp`); só a empresa vê os itens. */
@@ -71,6 +91,17 @@ export interface VendaFarmaerp {
   itens: { descricao: string; quantidade: string }[];
   pago: boolean;
   cobrarCentavos: number;
+  /** Versão 2 (vendas antigas não têm). */
+  modo?: ModoFarmaerp;
+  agendadaPara?: string | null;
+  taxaCentavos?: number | null;
+  referencia?: string | null;
+  pagamento?: {
+    naEntrega: boolean;
+    formas: { forma: FormaPagamentoFarmaerp; centavos: number }[];
+    trocoParaCentavos: number | null;
+    levarTrocoCentavos: number | null;
+  } | null;
 }
 
 const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
@@ -97,6 +128,19 @@ export function problemaNaEntregaFarmaerp(c: unknown): string | null {
   if (e.note != null && (typeof e.note !== 'string' || e.note.length > 500)) return 'INVALID_NOTE';
   if (typeof e.paid !== 'boolean') return 'INVALID_PAID';
   if (!decimalValido(e.amount_to_collect)) return 'INVALID_AMOUNT_TO_COLLECT';
+  // Versão 2: tudo opcional (o FarmaERP antigo não manda), mas o que vier precisa estar no formato.
+  if (e.reference != null && (typeof e.reference !== 'string' || e.reference.length > 300)) return 'INVALID_REFERENCE';
+  if (e.mode != null && !MODOS_FARMAERP.includes(e.mode)) return 'INVALID_MODE';
+  if (e.scheduled_for != null && (typeof e.scheduled_for !== 'string' || e.scheduled_for.length > 40 || Number.isNaN(new Date(e.scheduled_for).getTime()))) return 'INVALID_SCHEDULED_FOR';
+  if (e.mode === 'scheduled' && !e.scheduled_for) return 'INVALID_SCHEDULED_FOR';
+  if (e.fee != null && !decimalValido(e.fee)) return 'INVALID_FEE';
+  if (e.payment != null) {
+    const p = e.payment;
+    if (typeof p !== 'object' || typeof p.on_delivery !== 'boolean' || !Array.isArray(p.methods) || p.methods.length > 10) return 'INVALID_PAYMENT';
+    for (const m of p.methods) if (!m || !FORMAS_PAGAMENTO_FARMAERP.includes(m.method) || !decimalValido(m.amount)) return 'INVALID_PAYMENT';
+    if (p.change_for != null && !decimalValido(p.change_for)) return 'INVALID_PAYMENT';
+    if (p.change_out != null && !decimalValido(p.change_out)) return 'INVALID_PAYMENT';
+  }
   return null;
 }
 
@@ -109,21 +153,74 @@ export function vendaDaEntrega(e: EntregaFarmaerp): VendaFarmaerp {
     itens: e.sale.items.map((i) => ({ descricao: i.description.trim(), quantidade: i.quantity.trim() })),
     pago: e.paid,
     cobrarCentavos: centavosDoDecimal(e.amount_to_collect) ?? 0,
+    modo: e.mode ?? 'normal',
+    agendadaPara: e.mode === 'scheduled' && e.scheduled_for ? new Date(e.scheduled_for).toISOString() : null,
+    taxaCentavos: e.fee != null ? centavosDoDecimal(e.fee) : null,
+    referencia: textoOuVazio(e.reference).slice(0, 300) || null,
+    pagamento: e.payment
+      ? {
+          naEntrega: e.payment.on_delivery,
+          formas: e.payment.methods.map((m) => ({ forma: m.method, centavos: centavosDoDecimal(m.amount) ?? 0 })).filter((m) => m.centavos > 0),
+          trocoParaCentavos: e.payment.change_for != null ? centavosDoDecimal(e.payment.change_for) : null,
+          levarTrocoCentavos: e.payment.change_out != null ? centavosDoDecimal(e.payment.change_out) : null,
+        }
+      : null,
   };
 }
 
-/** Observação que vai para a chamada (o entregador vê): o recado e, se houver, o valor a cobrar. */
+const reais = (c: number) => `R$ ${decimalDosCentavos(c).replace('.', ',')}`;
+
+/**
+ * O combinado do pagamento em palavras, para o entregador e a tela: "O cliente vai pagar R$ 35,30 em
+ * dinheiro e R$ 30,00 no cartão de crédito. Leve R$ 14,70 de troco (troco para R$ 50,00)." Venda da
+ * versão 1 (sem `payment`): o valor a cobrar, como antes.
+ */
+export function textoDoPagamentoFarmaerp(v: Pick<VendaFarmaerp, 'pago' | 'cobrarCentavos' | 'pagamento'>): string {
+  const p = v.pagamento;
+  if (!p) return v.pago || v.cobrarCentavos <= 0 ? 'Já pago na loja, nada a cobrar.' : `Cobrar na entrega: ${reais(v.cobrarCentavos)}.`;
+  if (!p.naEntrega || p.formas.length === 0) {
+    return v.pago || v.cobrarCentavos <= 0 ? 'Já pago na loja, nada a cobrar.' : `Cobrar na entrega: ${reais(v.cobrarCentavos)}.`;
+  }
+  const partes = p.formas.map((f) => `${reais(f.centavos)} ${ROTULO_FORMA_FARMAERP[f.forma]}`);
+  const lista = partes.length === 1 ? partes[0] : `${partes.slice(0, -1).join(', ')} e ${partes[partes.length - 1]}`;
+  let texto = `O cliente vai pagar ${lista}.`;
+  if (p.levarTrocoCentavos && p.levarTrocoCentavos > 0) {
+    texto += ` Leve ${reais(p.levarTrocoCentavos)} de troco${p.trocoParaCentavos ? ` (troco para ${reais(p.trocoParaCentavos)})` : ''}.`;
+  } else if (p.trocoParaCentavos) texto += ` Troco para ${reais(p.trocoParaCentavos)}.`;
+  return texto;
+}
+
+/** Coleta da agendada: 30 min antes do horário combinado com o cliente. */
+export const MINUTOS_COLETA_ANTES_FARMAERP = 30;
+
+/** Para quando agendar a chamada: só se der para respeitar a antecedência mínima; senão, chama já. */
+export function agendamentoDaVenda(v: Pick<VendaFarmaerp, 'agendadaPara'>, agora: Date): string | null {
+  if (!v.agendadaPara) return null;
+  const coleta = new Date(v.agendadaPara).getTime() - MINUTOS_COLETA_ANTES_FARMAERP * 60_000;
+  return coleta >= agora.getTime() + 15 * 60_000 && coleta <= agora.getTime() + 30 * 86_400_000 ? new Date(coleta).toISOString() : null;
+}
+
+/**
+ * Instruções da parada do cliente (o entregador vê): o pagamento em palavras, a referência e o recado.
+ * Venda paga na loja sem recado diz só isso.
+ */
 export function observacaoDaEntrega(e: EntregaFarmaerp): string {
-  const cobrar = centavosDoDecimal(e.amount_to_collect) ?? 0;
-  const partes = [textoOuVazio(e.note), !e.paid && cobrar > 0 ? `Cobrar na entrega: R$ ${decimalDosCentavos(cobrar).replace('.', ',')}` : ''];
-  return partes.filter(Boolean).join(' · ').slice(0, 300);
+  const v = vendaDaEntrega(e);
+  const ref = textoOuVazio(e.reference);
+  const partes = [
+    v.modo === 'express' ? 'Entrega expressa.' : '',
+    textoDoPagamentoFarmaerp(v),
+    ref ? `Referência: ${ref}.` : '',
+    textoOuVazio(e.note),
+  ];
+  return partes.filter(Boolean).join(' ').slice(0, 300);
 }
 
 export const rotuloDaVenda = (venda: string) => `FarmaERP · venda ${venda}`;
 
 // Situação para o webhook --------------------------------------------------------------------
 
-export type StatusEntregaFarmaerp = 'accepted' | 'out_for_delivery' | 'delivered' | 'failed' | 'cancelled';
+export type StatusEntregaFarmaerp = 'assigned' | 'accepted' | 'out_for_delivery' | 'delivered' | 'failed' | 'cancelled';
 
 /** O que se sabe da entrega no Flow, para dizer a situação ao FarmaERP. */
 export interface EstadoEntregaFarmaerp {
@@ -136,14 +233,36 @@ export interface EstadoEntregaFarmaerp {
     devolvida: boolean;
     /** Esta entrega já foi feita (destino principal concluído ou a parada dela entregue). */
     entregue: boolean;
+    /** Versão 2 (romaneio): o número da chamada e o nome do entregador. */
+    numero?: number;
+    entregadorNome?: string | null;
   };
 }
+
+/** Romaneio do aviso (versão 2): a chamada é o romaneio; o entregador, quando há. */
+export interface RomaneioFarmaerp {
+  code?: string;
+  driver?: string;
+}
+
+export function romaneioParaFarmaerp(e: EstadoEntregaFarmaerp): RomaneioFarmaerp | null {
+  const c = e.chamada;
+  if (!c || c.situacao === 'CANCELADA' || c.numero == null) return null;
+  return { code: `C-${c.numero}`.slice(0, 40), ...(c.entregadorNome?.trim() ? { driver: c.entregadorNome.trim().slice(0, 120) } : {}) };
+}
+
+/** O que fica em `webhook_estado`: a situação e o romaneio; mudou um dos dois, sai aviso. */
+export const estadoDoAviso = (status: StatusEntregaFarmaerp, r: RomaneioFarmaerp | null) => (r ? `${status}|${r.code ?? ''}|${r.driver ?? ''}` : status);
+/** A situação dentro de `webhook_estado` (gravado antes só com ela). */
+export const statusDoEstado = (estado: string | null) => (estado ? (estado.split('|')[0] as StatusEntregaFarmaerp) : null);
 
 /** null = nada a avisar (esperando entregador ou chamada cancelada que volta a ser chamada). */
 export function statusParaFarmaerp(e: EstadoEntregaFarmaerp): StatusEntregaFarmaerp | null {
   if (e.cancelada) return 'cancelled';
   const c = e.chamada;
-  if (!c || c.situacao === 'CANCELADA' || c.situacao === 'ABERTA') return null;
+  if (!c || c.situacao === 'CANCELADA') return null;
+  // Versão 2: entrou numa chamada, ainda sem entregador.
+  if (c.situacao === 'ABERTA') return 'assigned';
   if (c.entregue) return 'delivered';
   if (c.devolvida) return 'failed';
   if (c.situacao === 'CONCLUIDA') return 'failed';

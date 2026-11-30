@@ -101,7 +101,7 @@ test('FarmaERP: chave, loja inativa, outra loja, entrega repetida, cancelamento 
   await expect.poll(async () => (await linhaDaEntrega(emp.id, criada.j.id))?.chamada_id ?? null, { timeout: 30_000 }).not.toBeNull();
   const painel = (await pedir('GET', '/entregas/pedidos-erp', { token: emp.adminToken })).j;
   const linha = painel.pedidos.find((p: { codigo: string }) => p.codigo === criada.j.id);
-  expect(linha).toMatchObject({ origem: 'FARMAERP', cliente: 'Maria Exemplo', observacao: 'Interfone quebrado', farmaerp: { venda: e1.sale.code, totalCentavos: 5780, cancelada: false } });
+  expect(linha).toMatchObject({ origem: 'FARMAERP', cliente: 'Maria Exemplo', observacao: 'Já pago na loja, nada a cobrar. Interfone quebrado', farmaerp: { venda: e1.sale.code, totalCentavos: 5780, cancelada: false } });
   const chamada = (await pedir('GET', `/entregas/chamadas/${linha.chamada.id}`, { token: emp.adminToken })).j;
   expect(chamada.observacao).toBe(`FarmaERP · venda ${e1.sale.code}`);
   expect(JSON.stringify(chamada)).not.toContain('DIPIRONA');
@@ -320,6 +320,10 @@ test('FarmaERP: pedidos pendentes com ack e webhook assinado que aguenta o 404',
     const vistos = [...new Set(status())];
     expect(vistos[vistos.length - 1]).toBe('delivered');
     expect(vistos.filter((s) => s === 'delivered')).toHaveLength(1);
+    // Versão 2: o romaneio (a chamada) e o entregador vão junto.
+    const avisos = recebidos.filter((r) => r.corpo.includes(e.id)).map((r) => JSON.parse(r.corpo) as { status: string; route?: { code?: string; driver?: string } });
+    expect(avisos.every((x) => /^C-\d+$/.test(x.route?.code ?? ''))).toBe(true);
+    expect(avisos.some((x) => x.route?.driver?.startsWith('Wil'))).toBe(true);
     await sql(`UPDATE entregadores SET online = false WHERE id = $1`, [ent.id]);
   } finally {
     await new Promise((ok) => servidor.close(ok));
@@ -559,6 +563,35 @@ test('FarmaERP versão 2: andamento da venda (accepted, finished) e taxa de entr
   expect((await status(outra, { status: 'accepted', at: baixa })).status).toBe(200);
   expect((await status(outra, { status: 'accepted', at: baixa })).status).toBe(200);
   expect((await sql(`SELECT nota_autorizada_em FROM pedidos_erp_entrega WHERE empresa_id = $1 AND codigo = $2`, [emp.id, outra]))[0].nota_autorizada_em).toEqual(new Date(baixa));
+
+  // Criação na versão 2: o pagamento em palavras e a agendada com a coleta marcada.
+  const v2 = await erp('/deliveries', {
+    chave,
+    metodo: 'POST',
+    corpo: entrega('Rua das Acacias, 20 - Centro', {
+      reference: 'Portão azul',
+      mode: 'express',
+      fee: '7.50',
+      paid: false,
+      amount_to_collect: '65.30',
+      payment: { on_delivery: true, methods: [{ method: 'cash', amount: '35.30' }, { method: 'credit_card', amount: '30.00' }], change_for: '50.00', change_out: '14.70' },
+      algo_novo: { ignorado: true },
+    }),
+  });
+  expect(v2.status).toBe(201);
+  const painel = (await pedir('GET', '/entregas/pedidos-erp', { token: emp.adminToken })).j;
+  const lv2 = painel.pedidos.find((p: { codigo: string }) => p.codigo === v2.j.id);
+  expect(lv2.observacao).toBe('Entrega expressa. O cliente vai pagar R$ 35,30 em dinheiro e R$ 30,00 no cartão de crédito. Leve R$ 14,70 de troco (troco para R$ 50,00). Referência: Portão azul. Interfone quebrado');
+  expect(lv2.farmaerp).toMatchObject({ modo: 'express', taxaCentavos: 750, referencia: 'Portão azul' });
+  expect(await erp('/deliveries', { chave, metodo: 'POST', corpo: entrega('Rua das Acacias, 20 - Centro', { mode: 'scheduled' }) })).toEqual({ status: 422, j: { code: 'INVALID_SCHEDULED_FOR' } });
+  await sql(`UPDATE integracoes_farmaerp SET chamar_automatico = true WHERE empresa_id = $1`, [emp.id]);
+  const quando = new Date(Date.now() + 3 * 3_600_000);
+  quando.setSeconds(0, 0);
+  const agendada = (await erp('/deliveries', { chave, metodo: 'POST', corpo: entrega('Rua das Acacias, 20 - Centro', { mode: 'scheduled', scheduled_for: quando.toISOString() }) })).j.id as string;
+  await expect.poll(async () => (await linhaDaEntrega(emp.id, agendada))?.chamada_id ?? null, { timeout: 30_000 }).not.toBeNull();
+  const chamadaAgendada = (await pedir('GET', `/entregas/chamadas/${(await linhaDaEntrega(emp.id, agendada)).chamada_id}`, { token: emp.adminToken })).j;
+  expect(new Date(chamadaAgendada.agendadaPara).getTime()).toBe(quando.getTime() - 30 * 60_000);
+  await sql(`UPDATE integracoes_farmaerp SET chamar_automatico = false WHERE empresa_id = $1`, [emp.id]);
 
   // Taxa: sem configuração da loja, a taxa de uma Entrega da base até o endereço.
   const taxa = (corpo: Record<string, unknown>) => erp('/delivery-fee', { chave, metodo: 'POST', corpo: { total: '57.80', payment_type: 'cash', mode: 'normal', address: 'Rua das Acacias, 20 - Centro', scheduled_for: null, ...corpo } });
