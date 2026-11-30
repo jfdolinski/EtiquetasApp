@@ -22,8 +22,15 @@ empresa. A ligação faz duas coisas:
 
    O FarmaERP confere a chave chamando `GET /erp/v1/ping`, que devolve o nome e o CNPJ da empresa.
    A tela do Flow mostra o CNPJ da empresa junto da chave: cadastre só na filial com esse CNPJ.
-4. Para os avisos (webhook), preencha no mesmo bloco o **ID da filial no FarmaERP** (um uuid) e o
-   **Endereço da API do FarmaERP**. Sem os dois, a filial funciona, mas não recebe avisos.
+4. Para os avisos (webhook), o FarmaERP mostra na filial uma frase como "Aviso do Flow para esta filial:
+   /integrations/flow/branches/<id>/webhook". Cole a frase inteira no passo 3 do bloco: o Flow tira o ID da
+   filial dela (aceita também só o caminho, o endereço completo ou só o código). O **endereço da API do
+   FarmaERP** é o mesmo para todas as filiais: com `FARMAERP_API_URL` no servidor do Flow, ninguém precisa
+   digitar; sem ela, cada empresa informa no mesmo passo. Sem os avisos, a filial funciona, mas o FarmaERP
+   não fica sabendo do andamento.
+
+   A tela é um passo a passo e cada passo fica verde quando está certo: a chave gerada, o FarmaERP já
+   conectado com a chave atual (ou o motivo da recusa: CNPJ, chave antiga), os avisos ligados.
 5. **Chamar o entregador sozinho** vem ligado. Com ele, cada venda que chega abre a chamada pelas
    regras do Direcionamento. Desligado, a venda espera em **Pedidos do ERP** para a empresa chamar.
 

@@ -251,7 +251,7 @@ test('FarmaERP: pedidos pendentes com ack e webhook assinado que aguenta o 404',
     const { tokenSuper, emp, C, chave } = await lojaFarmaerp();
     const filial = randomUUID();
     expect((await pedir('PUT', '/entregas/farmaerp', { token: emp.adminToken, corpo: { filialId: filial, apiUrl: 'http://erp.exemplo.com.br', chamarAutomatico: true } })).j.message).toMatch(/https/);
-    expect((await pedir('PUT', '/entregas/farmaerp', { token: emp.adminToken, corpo: { filialId: 'abc', apiUrl: 'https://erp.exemplo.com.br', chamarAutomatico: true } })).j.message).toMatch(/uuid/);
+    expect((await pedir('PUT', '/entregas/farmaerp', { token: emp.adminToken, corpo: { filialId: 'abc', apiUrl: 'https://erp.exemplo.com.br', chamarAutomatico: true } })).j.message).toMatch(/ID da filial/);
     expect((await pedir('PUT', '/entregas/farmaerp', { token: emp.adminToken, corpo: { filialId: filial, apiUrl: 'https://erp.exemplo.com.br', chamarAutomatico: true } })).status).toBe(200);
     // Só os testes mandam para a rede local (WEBHOOK_PERMITE_REDE_INTERNA).
     await sql(`UPDATE integracoes_farmaerp SET api_url = $2 WHERE empresa_id = $1`, [emp.id, `http://localhost:${PORTA}`]);
@@ -352,11 +352,24 @@ test('Site: gerar a chave do FarmaERP e ver a venda em Pedidos do ERP', async ({
   const nova = (await page.getByTestId('chave-farmaerp').textContent())!.trim();
   await page.getByRole('button', { name: 'Já copiei' }).click();
   expect((await erp('/ping', { chave })).status).toBe(401);
+  await expect(bloco.getByTestId('passo-farmaerp-2')).toHaveAttribute('data-feito', 'nao');
   expect((await erp('/ping', { chave: nova })).status).toBe(200);
-  await bloco.getByLabel('ID da filial no FarmaERP').fill(randomUUID());
-  await bloco.getByLabel('Endereço da API do FarmaERP').fill('https://erp.exemplo.com.br');
+  // O passo 2 fica verde quando o FarmaERP se conecta com a chave nova.
+  await expect(bloco.getByTestId('farmaerp-conectou')).toBeVisible({ timeout: 30_000 });
+  await expect(bloco.getByTestId('passo-farmaerp-2')).toHaveAttribute('data-feito', 'sim');
+  await expect(bloco.getByTestId('cnpj-farmaerp')).toHaveText(/^\d{2}\.\d{3}\.\d{3}\/\d{4}-\d{2}$/);
+  // Cola a frase que o FarmaERP mostra: o Flow tira o ID da filial.
+  const filial = randomUUID();
+  await expect(bloco.getByTestId('passo-farmaerp-3')).toHaveAttribute('data-feito', 'nao');
+  await bloco.getByLabel('Texto do aviso que o FarmaERP mostra').fill(`Aviso do Flow para esta filial: /integrations/flow/branches/${filial}/webhook, no endereço da API do FarmaERP.`);
+  await expect(bloco.getByText(`Filial reconhecida: ${filial}`)).toBeVisible();
+  await expect(bloco.getByText('Falta o endereço da API do FarmaERP')).toBeVisible();
+  await bloco.getByLabel('Endereço da API do FarmaERP').fill('https://erp.exemplo.com.br/');
   await bloco.getByRole('button', { name: 'Salvar' }).click();
   await expect(bloco.getByText('Salvo.')).toBeVisible();
+  await expect(bloco.getByTestId('passo-farmaerp-3')).toHaveAttribute('data-feito', 'sim');
+  const [salva] = await sql(`SELECT filial_id, api_url FROM integracoes_farmaerp WHERE empresa_id = $1`, [emp.id]);
+  expect(salva).toEqual({ filial_id: filial, api_url: 'https://erp.exemplo.com.br' });
 
   await page.getByRole('tab', { name: 'Pedidos do ERP' }).click();
   const linha = page.getByTestId('pedido-erp').filter({ hasText: id });

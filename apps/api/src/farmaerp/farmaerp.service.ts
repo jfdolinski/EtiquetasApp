@@ -102,6 +102,7 @@ export class FarmaerpService implements OnApplicationBootstrap, OnModuleDestroy 
     const soma = (f: (e: { enviadoEm: Date | null; falhouEm: Date | null }) => boolean) => envios.filter(f).reduce((s, e) => s + e._count._all, 0);
     return {
       ligada: !!i?.chaveHash,
+      apiUrlPadrao: config().farmaerpApiUrl,
       cnpj: formatarCnpj(empresa.cnpj),
       prefixo: i?.prefixo ?? null,
       chaveEm: i?.chaveEm?.toISOString() ?? null,
@@ -128,7 +129,7 @@ export class FarmaerpService implements OnApplicationBootstrap, OnModuleDestroy 
 
   async salvarConfig(empresaId: string, c: ConfigFarmaerp, autorId: string): Promise<PainelFarmaerp> {
     const limpo: ConfigFarmaerp = { filialId: c.filialId?.trim().toLowerCase() || null, apiUrl: c.apiUrl?.trim().replace(/\/+$/, '') || null, chamarAutomatico: !!c.chamarAutomatico };
-    const problema = problemaNaConfigFarmaerp(limpo) ?? problemaNoWebhook(limpo.apiUrl);
+    const problema = problemaNaConfigFarmaerp(limpo, config().farmaerpApiUrl) ?? problemaNoWebhook(limpo.apiUrl);
     if (problema) throw new BadRequestException(problema.replace('do aviso', 'da API do FarmaERP'));
     await this.prisma.integracaoFarmaerp.upsert({ where: { empresaId }, create: { empresaId, ...limpo }, update: limpo });
     await this.auditoria.registrar({ empresaId, usuarioId: autorId, acao: 'farmaerp.configurar', entidade: 'IntegracaoFarmaerp', detalhes: limpo as never });
@@ -318,7 +319,7 @@ export class FarmaerpService implements OnApplicationBootstrap, OnModuleDestroy 
 
   /** Mudanças das entregas e pedidos novos das lojas com webhook: cada uma vira um aviso na fila, uma vez. */
   async procurarMudancas(agora = new Date()): Promise<number> {
-    const lojas = await this.prisma.integracaoFarmaerp.findMany({ where: { chaveHash: { not: null }, filialId: { not: null }, apiUrl: { not: null } }, select: { id: true, empresaId: true, pedidosDesde: true } });
+    const lojas = await this.prisma.integracaoFarmaerp.findMany({ where: { chaveHash: { not: null }, filialId: { not: null }, ...(config().farmaerpApiUrl ? {} : { apiUrl: { not: null } }) }, select: { id: true, empresaId: true, pedidosDesde: true } });
     let n = 0;
     for (const loja of lojas) {
       const entregas = await this.prisma.pedidoErpEntrega.findMany({
@@ -384,10 +385,12 @@ export class FarmaerpService implements OnApplicationBootstrap, OnModuleDestroy 
     const { integracao: i } = e;
     let status: number | null = null;
     let erro: string | null = null;
-    if (!i.chaveCifrada || !i.apiUrl || !i.filialId) erro = 'A loja não tem mais chave ou endereço do FarmaERP.';
+    // O endereço da própria empresa vale mais que o da plataforma.
+    const apiUrl = i.apiUrl ?? config().farmaerpApiUrl;
+    if (!i.chaveCifrada || !apiUrl || !i.filialId) erro = 'A loja não tem mais chave ou endereço do FarmaERP.';
     else {
       try {
-        status = await this.postar(urlDoWebhookFarmaerp(i.apiUrl, i.filialId), e.corpo, decifrar(i.chaveCifrada, config().chaveCriptografia));
+        status = await this.postar(urlDoWebhookFarmaerp(apiUrl, i.filialId), e.corpo, decifrar(i.chaveCifrada, config().chaveCriptografia));
         if (status < 200 || status >= 300) erro = `O FarmaERP respondeu ${status}.`;
       } catch (x) {
         erro = (x as Error).message.slice(0, 300);

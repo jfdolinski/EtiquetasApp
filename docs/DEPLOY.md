@@ -149,6 +149,7 @@ Cada conexão usa uma conta de serviço do Google, com acesso somente de leitura
 |---|---|
 | `SMTP_HOST`, `SMTP_PORTA`, `SMTP_USUARIO`, `SMTP_SENHA`, `SMTP_REMETENTE` | Envio de e-mail: senha esquecida, avisos de cobrança e notificações |
 | `URL_PUBLICA` | Endereço do site nos links dos e-mails. Sem ele não há "Esqueci minha senha" |
+| `FARMAERP_API_URL` | Endereço da API do FarmaERP (`https://...`, sem barra no fim), o mesmo para todas as filiais. Com ele, a empresa só cola o texto do aviso da filial em Entregas › Integração; sem ele, cada empresa informa o endereço |
 | `CATALOGO_URL` | Endereço do sistema de catálogo, fonte das imagens dos posts e das fotos dos produtos nas telas. Sem ele, os posts usam só imagem própria e as telas mostram os produtos sem foto |
 | `NFSE_LEIAUTE_PRODUCAO` | Opcional. `NT_009` quando a NT 009 da NFS-e entrar em produção (ver [NFSE.md](NFSE.md)). O certificado A1 não vai em variável: é enviado na tela Notas fiscais |
 | `FCM_CONTA_SERVICO` | Avisos no celular com o app fechado: JSON da conta de serviço do Firebase, em base64 |

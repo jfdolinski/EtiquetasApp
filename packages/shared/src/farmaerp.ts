@@ -242,6 +242,8 @@ export interface ConfigFarmaerp {
 
 export interface PainelFarmaerp {
   ligada: boolean;
+  /** Endereço da API do FarmaERP da plataforma (FARMAERP_API_URL): com ele, a empresa só informa o ID da filial. */
+  apiUrlPadrao: string | null;
   /** CNPJ desta empresa, formatado: o FarmaERP manda o da filial em `X-Store-Cnpj` e precisa ser igual. */
   cnpj: string;
   /** Começo da chave, para reconhecer. */
@@ -253,10 +255,25 @@ export interface PainelFarmaerp {
   avisos: { entregues: number; tentando: number; desistiu: number; ultimoErro: string | null };
 }
 
-export function problemaNaConfigFarmaerp(c: ConfigFarmaerp): string | null {
-  if (c.filialId && !ehUuid(c.filialId)) return 'O ID da filial no FarmaERP é um código no formato uuid (o FarmaERP mostra).';
-  if (!!c.filialId !== !!c.apiUrl) return 'Para mandar os avisos, preencha o ID da filial e o endereço da API do FarmaERP (ou deixe os dois vazios).';
+export function problemaNaConfigFarmaerp(c: ConfigFarmaerp, apiUrlPadrao: string | null = null): string | null {
+  if (c.filialId && !ehUuid(c.filialId)) return 'Não achei o ID da filial: cole o texto que o FarmaERP mostra para o aviso desta filial (tem /branches/ seguido de um código).';
+  const apiUrl = c.apiUrl || apiUrlPadrao;
+  if (c.filialId && !apiUrl) return 'Falta o endereço da API do FarmaERP (começa com https://). Peça a quem cuida do FarmaERP.';
+  if (!c.filialId && c.apiUrl) return 'Falta o ID da filial: cole o texto que o FarmaERP mostra para o aviso desta filial.';
   return null;
+}
+
+/**
+ * Lê o que o FarmaERP mostra para o aviso da filial — a frase inteira, só o caminho
+ * (/integrations/flow/branches/<id>/webhook), o endereço completo ou só o código — e devolve o ID da
+ * filial e, se vier, o endereço da API (o que está antes de /integrations).
+ */
+export function lerAvisoDoFarmaerp(texto: string): { filialId: string | null; apiUrl: string | null } {
+  const t = (texto ?? '').trim();
+  const UUID_SOLTO = /[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}/i;
+  const id = t.match(new RegExp(`/branches/(${UUID_SOLTO.source})`, 'i'))?.[1] ?? t.match(UUID_SOLTO)?.[0] ?? null;
+  const base = t.match(/(https?:\/\/[^\s"'<>]+?)\/integrations\/flow\/branches\//i)?.[1] ?? null;
+  return { filialId: id ? id.toLowerCase() : null, apiUrl: base ? base.replace(/\/+$/, '') : null };
 }
 
 /** Endereço do webhook da filial, sem barra dobrada. */

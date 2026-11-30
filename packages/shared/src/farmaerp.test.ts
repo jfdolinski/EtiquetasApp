@@ -13,7 +13,7 @@ import {
   statusParaFarmaerp,
   urlDoWebhookFarmaerp,
   vendaDaEntrega,
-  type EntregaFarmaerp, problemaNoCnpjFarmaerp } from './farmaerp';
+  type EntregaFarmaerp, problemaNoCnpjFarmaerp, lerAvisoDoFarmaerp } from './farmaerp';
 
 const entrega = (e: Partial<EntregaFarmaerp> = {}): EntregaFarmaerp => ({
   id: '0195f3a0-0000-7000-8000-000000000001',
@@ -138,8 +138,8 @@ describe('pedidos para o FarmaERP', () => {
 describe('configuração e webhook', () => {
   it('confere o ID da filial e o endereço juntos', () => {
     expect(problemaNaConfigFarmaerp({ filialId: null, apiUrl: null, chamarAutomatico: true })).toBeNull();
-    expect(problemaNaConfigFarmaerp({ filialId: 'abc', apiUrl: 'https://x.com', chamarAutomatico: true })).toMatch(/uuid/);
-    expect(problemaNaConfigFarmaerp({ filialId: '0195f3a0-0000-7000-8000-000000000001', apiUrl: null, chamarAutomatico: true })).toMatch(/os dois/);
+    expect(problemaNaConfigFarmaerp({ filialId: 'abc', apiUrl: 'https://x.com', chamarAutomatico: true })).toMatch(/ID da filial/);
+    expect(problemaNaConfigFarmaerp({ filialId: '0195f3a0-0000-7000-8000-000000000001', apiUrl: null, chamarAutomatico: true })).toMatch(/endereço da API/);
     expect(urlDoWebhookFarmaerp('https://erp.exemplo.com.br/', '0195f3a0-0000-7000-8000-000000000001')).toBe('https://erp.exemplo.com.br/integrations/flow/branches/0195f3a0-0000-7000-8000-000000000001/webhook');
   });
 
@@ -161,5 +161,22 @@ describe('problemaNoCnpjFarmaerp', () => {
     expect(problemaNoCnpjFarmaerp('11444777000161', '11222333000181')).toBe('CNPJ_MISMATCH');
     expect(problemaNoCnpjFarmaerp('11222333000182', '11222333000181')).toBe('INVALID_CNPJ');
     expect(problemaNoCnpjFarmaerp('abc', '11222333000181')).toBe('INVALID_CNPJ');
+  });
+});
+
+describe('lerAvisoDoFarmaerp', () => {
+  const id = '01a21ed5-28d2-7314-b043-d5ee49c88bbc';
+  it('tira o ID da filial da frase, do caminho, do endereço completo ou do código solto', () => {
+    expect(lerAvisoDoFarmaerp(`Aviso do Flow para esta filial: /integrations/flow/branches/${id}/webhook, no endereço da API do FarmaERP.`)).toEqual({ filialId: id, apiUrl: null });
+    expect(lerAvisoDoFarmaerp(`/integrations/flow/branches/${id.toUpperCase()}/webhook`)).toEqual({ filialId: id, apiUrl: null });
+    expect(lerAvisoDoFarmaerp(`https://api.farma.com.br/v2/integrations/flow/branches/${id}/webhook`)).toEqual({ filialId: id, apiUrl: 'https://api.farma.com.br/v2' });
+    expect(lerAvisoDoFarmaerp(`  ${id} `)).toEqual({ filialId: id, apiUrl: null });
+    expect(lerAvisoDoFarmaerp('qualquer coisa')).toEqual({ filialId: null, apiUrl: null });
+  });
+  it('com o endereço da plataforma, basta o ID da filial', () => {
+    expect(problemaNaConfigFarmaerp({ filialId: id, apiUrl: null, chamarAutomatico: true }, 'https://api.farma.com.br')).toBeNull();
+    expect(problemaNaConfigFarmaerp({ filialId: id, apiUrl: null, chamarAutomatico: true })).toMatch(/endereço da API/);
+    expect(problemaNaConfigFarmaerp({ filialId: null, apiUrl: 'https://x.com.br', chamarAutomatico: true })).toMatch(/ID da filial/);
+    expect(problemaNaConfigFarmaerp({ filialId: null, apiUrl: null, chamarAutomatico: true })).toBeNull();
   });
 });
