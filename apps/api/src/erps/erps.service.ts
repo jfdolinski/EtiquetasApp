@@ -7,7 +7,8 @@ import {
   type SistemaErpDetalhe,
   type SistemaErpResumo,
   type TemplateConsultaResumo,
-  type TipoBanco,
+  erpUsaBanco,
+  type TipoErp,
 } from '@etiquetas/shared';
 import { AuditoriaService } from '../auditoria/auditoria.service';
 import { ehViolacaoUnica } from '../prisma/erros';
@@ -49,7 +50,8 @@ function resumoSistema(s: SistemaSelecionado): SistemaErpResumo {
 }
 
 /** Placeholders válidos para o dialeto do ERP: o template é copiado como está para as empresas. */
-function validarSqlTemplate(sql: string, tipo: TipoBanco, nome?: string) {
+function validarSqlTemplate(sql: string, tipo: TipoErp, nome?: string) {
+  if (!erpUsaBanco(tipo)) throw new BadRequestException('ERP por API não tem consultas: os dados chegam pela integração (Entregas › Integração).');
   try {
     extrairPlaceholders(sql, tipo);
   } catch (e) {
@@ -106,6 +108,9 @@ export class ErpsService {
     const atual = await this.obter(id);
     // Trocar o tipo de banco exige que todo o template continue válido no novo dialeto.
     if (dto.tipoBanco && dto.tipoBanco !== atual.tipoBanco) {
+      if (!erpUsaBanco(dto.tipoBanco) && atual.consultas.length > 0) {
+        throw new BadRequestException(`Para passar para API, exclua antes as ${atual.consultas.length} consulta(s) do template: ERP por API não usa SQL.`);
+      }
       for (const c of atual.consultas) validarSqlTemplate(c.sql, dto.tipoBanco, c.nome);
     }
     try {

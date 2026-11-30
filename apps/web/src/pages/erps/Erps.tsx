@@ -1,7 +1,7 @@
 import { useState, type FormEvent } from 'react';
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import { Link, useNavigate } from 'react-router';
-import { ROTULO_TIPO_BANCO, TIPOS_BANCO, type SistemaErpDetalhe, type SistemaErpResumo, type TipoBanco } from '@etiquetas/shared';
+import { ROTULO_TIPO_ERP, TIPOS_ERP, type SistemaErpDetalhe, type SistemaErpResumo, type TipoErp } from '@etiquetas/shared';
 import { api } from '../../api';
 import { Alerta, Botao, Cabecalho, Campo, Modal, Selecao, Selo, Tabela, formatarData } from '../../components/ui';
 
@@ -18,7 +18,7 @@ export function Erps() {
       />
       {error && <Alerta>{error.message}</Alerta>}
       {!isLoading && (
-        <Tabela colunas={['ERP', 'Banco', 'Consultas no template', 'Empresas', 'Atualizado em']} vazio={erps.length === 0}>
+        <Tabela colunas={['ERP', 'Modo de conexão', 'Consultas no template', 'Empresas', 'Atualizado em']} vazio={erps.length === 0}>
           {erps.map((e) => (
             <tr key={e.id} className={e.ativo ? '' : 'text-slate-400'}>
               <td className="px-4 py-2.5">
@@ -26,7 +26,7 @@ export function Erps() {
                 {!e.ativo && <Selo cor="cinza">Desativado</Selo>}
                 {e.fabricante && <div className="text-xs text-slate-500">{e.fabricante}</div>}
               </td>
-              <td className="px-4 py-2.5">{ROTULO_TIPO_BANCO[e.tipoBanco]}</td>
+              <td className="px-4 py-2.5">{ROTULO_TIPO_ERP[e.tipoBanco]}</td>
               <td className="px-4 py-2.5">{e.totalConsultas}</td>
               <td className="px-4 py-2.5">{e.totalEmpresas}</td>
               <td className="px-4 py-2.5 text-slate-500">{formatarData(e.atualizadoEm)}</td>
@@ -44,7 +44,7 @@ export function Erps() {
 function FormNovoErp({ aoConcluir }: { aoConcluir: () => void }) {
   const navegar = useNavigate();
   const cliente = useQueryClient();
-  const [f, setF] = useState({ nome: '', fabricante: '', tipoBanco: 'SQLSERVER' as TipoBanco, descricao: '' });
+  const [f, setF] = useState({ nome: '', fabricante: '', tipoBanco: 'SQLSERVER' as TipoErp, descricao: '' });
   const criar = useMutation({
     mutationFn: () => api<SistemaErpDetalhe>('/erps', { metodo: 'POST', corpo: { ...f, fabricante: f.fabricante || undefined, descricao: f.descricao || undefined } }),
     onSuccess: (e) => {
@@ -62,11 +62,12 @@ function FormNovoErp({ aoConcluir }: { aoConcluir: () => void }) {
       {criar.error && <Alerta>{criar.error.message}</Alerta>}
       <Campo rotulo="Nome" required placeholder="Ex.: ERP X – SQL Server" value={f.nome} onChange={(e) => setF({ ...f, nome: e.target.value })} />
       <Campo rotulo="Fabricante" value={f.fabricante} onChange={(e) => setF({ ...f, fabricante: e.target.value })} />
-      <Selecao rotulo="Banco de dados" value={f.tipoBanco} onChange={(e) => setF({ ...f, tipoBanco: e.target.value as TipoBanco })}>
-        {TIPOS_BANCO.map((t) => (
-          <option key={t} value={t}>{ROTULO_TIPO_BANCO[t]}</option>
+      <Selecao rotulo="Modo de conexão" value={f.tipoBanco} onChange={(e) => setF({ ...f, tipoBanco: e.target.value as TipoErp })}>
+        {TIPOS_ERP.map((t) => (
+          <option key={t} value={t}>{ROTULO_TIPO_ERP[t]}</option>
         ))}
       </Selecao>
+      <p className="text-xs text-slate-500">{AJUDA_MODO}</p>
       <Campo rotulo="Descrição" value={f.descricao} onChange={(e) => setF({ ...f, descricao: e.target.value })} />
       <div className="flex justify-end gap-2 pt-2">
         <Botao variante="secundario" onClick={aoConcluir}>Cancelar</Botao>
@@ -75,3 +76,5 @@ function FormNovoErp({ aoConcluir }: { aoConcluir: () => void }) {
     </form>
   );
 }
+
+export const AJUDA_MODO = 'Banco de dados: o agente lê o banco do ERP com as consultas do template. API: o ERP manda os dados ao Flow (FarmaERP, configurado por cada filial em Entregas › Integração), sem consultas.';

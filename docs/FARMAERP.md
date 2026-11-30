@@ -9,6 +9,10 @@ empresa. A ligação faz duas coisas:
 - **Entregas:** as vendas do balcão marcadas como entrega sobem para o Flow e seguem para o entregador.
 - **Pedidos:** os pedidos feitos no Flow descem para o caixa da filial como orçamento.
 
+## ERP por API
+
+Em Sistemas ERP, o **modo de conexão** pode ser um banco de dados (consultas SQL pelo agente) ou **API**. O "FarmaERP" já vem cadastrado como API. Vincular a empresa a ele (Empresas) faz Consultas SQL mostrar o atalho para Entregas › Integração em vez do template; não muda nada na integração, que funciona com ou sem o vínculo.
+
 ## Como ligar uma filial
 
 1. No Flow, entre na empresa da filial e abra **Entregas › Integração › FarmaERP**. É preciso ter a

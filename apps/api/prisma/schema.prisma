@@ -379,10 +379,13 @@ enum TipoConexao {
   GOOGLE_DRIVE
 }
 
+/// Modo de conexão do Sistema ERP: um dos bancos (templates de SQL) ou API (o ERP manda os dados,
+/// como o FarmaERP; sem consultas).
 enum TipoBanco {
   POSTGRES
   MYSQL
   SQLSERVER
+  API
 }
 
 /// Agente local instalado na rede do cliente. Conecta por WebSocket de saída.

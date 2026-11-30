@@ -16,6 +16,21 @@ export const ROTULO_TIPO_BANCO: Record<TipoBanco, string> = {
   SQLSERVER: 'SQL Server',
 };
 
+/**
+ * Modo de conexão de um Sistema ERP: banco de dados (o agente lê com SQL, templates de consultas)
+ * ou API (o ERP manda os dados ao Flow, como o FarmaERP em Entregas › Integração; sem consultas).
+ */
+export type TipoErp = TipoBanco | 'API';
+
+export const TIPOS_ERP: readonly TipoErp[] = [...TIPOS_BANCO, 'API'];
+
+export const ROTULO_TIPO_ERP: Record<TipoErp, string> = { ...ROTULO_TIPO_BANCO, API: 'API (FarmaERP)' };
+
+/** ERP lido por SQL num banco; o de API não tem template de consultas. */
+export function erpUsaBanco(tipo: TipoErp): tipo is TipoBanco {
+  return tipo !== 'API';
+}
+
 /** Conexão: banco com SQL ou pasta de planilhas (no computador do agente ou no Google Drive). */
 export type TipoConexao = TipoBanco | 'PASTA' | 'GOOGLE_DRIVE';
 

@@ -381,6 +381,33 @@ test('Site: gerar a chave do FarmaERP e ver a venda em Pedidos do ERP', async ({
   expect(erros).toEqual([]);
 });
 
+test('ERP por API: o FarmaERP já vem cadastrado e Consultas SQL leva para Entregas › Integração', async ({ page }) => {
+  test.setTimeout(90_000);
+  const { tokenSuper, emp } = await lojaFarmaerp();
+  const erps = await pedir('GET', '/erps', { token: tokenSuper });
+  const farma = erps.j.find((e: { nome: string }) => e.nome === 'FarmaERP');
+  expect(farma).toMatchObject({ tipoBanco: 'API', totalConsultas: 0 });
+  // ERP por API não tem consultas nem cópia para a empresa.
+  expect((await pedir('POST', `/erps/${farma.id}/consultas`, { token: tokenSuper, corpo: { nome: 'X', sql: 'SELECT 1 AS a' } })).status).toBe(400);
+  expect((await pedir('PATCH', `/empresas/${emp.id}`, { token: tokenSuper, corpo: { sistemaErpId: farma.id } })).status).toBe(200);
+  const copiar = await pedir('POST', '/erp-empresa/copiar', { token: emp.adminToken, corpo: { conexaoId: randomUUID() } });
+  expect(copiar.status).toBe(400);
+  expect(copiar.j.message).toMatch(/Entregas › Integração/);
+
+  const erros: string[] = [];
+  page.on('pageerror', (x) => erros.push(x.message));
+  page.on('console', (m) => m.type() === 'error' && erros.push(`${m.text()} @ ${m.location().url}`));
+  await page.setViewportSize({ width: 1400, height: 1000 });
+  await entrar(page, emp.adminEmail, emp.adminSenha);
+  await page.goto('/consultas');
+  const painel = page.getByTestId('erp-por-api');
+  await expect(painel).toContainText('FarmaERP (por API)');
+  await painel.getByRole('link', { name: 'Abrir Entregas › Integração' }).click();
+  await expect(page.getByRole('tab', { name: 'Integração' })).toHaveAttribute('aria-selected', 'true');
+  await expect(page.getByTestId('farmaerp')).toContainText('Ligada');
+  expect(erros).toEqual([]);
+});
+
 async function entrar(page: Page, email: string, senha: string) {
   await page.setExtraHTTPHeaders({ 'x-forwarded-for': ip() });
   await page.goto('/');

@@ -64,6 +64,18 @@ describe('ErpsService', () => {
     expect(prisma.sistemaErp.update).not.toHaveBeenCalled();
   });
 
+  it('ERP por API: não passa para API com consultas e não aceita consulta no template', async () => {
+    const { servico, prisma } = montar();
+    await expect(servico.atualizar('s1', { tipoBanco: 'API' }, 'u')).rejects.toThrow(/exclua antes/);
+    expect(prisma.sistemaErp.update).not.toHaveBeenCalled();
+    const api = montar(sistema({ tipoBanco: 'API', consultas: [], _count: { consultas: 0, empresas: 1 } }));
+    await expect(api.servico.criarConsulta('s1', { nome: 'X', sql: 'SELECT 1 AS a' }, 'u')).rejects.toThrow(/API/);
+    expect(api.prisma.templateConsulta.create).not.toHaveBeenCalled();
+    const vazio = montar(sistema({ consultas: [], _count: { consultas: 0, empresas: 0 } }));
+    await vazio.servico.atualizar('s1', { tipoBanco: 'API' }, 'u');
+    expect(vazio.prisma.sistemaErp.update).toHaveBeenCalledWith(expect.objectContaining({ data: expect.objectContaining({ tipoBanco: 'API' }) }));
+  });
+
   it('não exclui ERP com empresas vinculadas', async () => {
     const { servico, prisma } = montar(sistema({ _count: { consultas: 1, empresas: 2 } }));
     await expect(servico.excluir('s1', 'u')).rejects.toThrow(ConflictException);
@@ -72,12 +84,13 @@ describe('ErpsService', () => {
 });
 
 describe('ErpEmpresaService', () => {
-  function montar(opcoes: { semErp?: boolean; tipoConexao?: string; copias?: unknown[]; nomes?: string[] } = {}) {
+  function montar(opcoes: { semErp?: boolean; porApi?: boolean; tipoConexao?: string; copias?: unknown[]; nomes?: string[] } = {}) {
     const s = sistema({
       consultas: [
         template('t1', 'Lista', 'SELECT codigo, preco FROM p', [{ campo: 'codigo' }, { campo: 'preco' }, { campo: 'ean' }]),
         template('t2', 'Busca', 'SELECT codigo FROM p WHERE ean = {param.busca}'),
       ],
+      ...(opcoes.porApi ? { tipoBanco: 'API' } : {}),
     });
     const prisma = {
       empresa: { findUniqueOrThrow: jest.fn(async () => ({ sistemaErp: opcoes.semErp ? null : s })) },
@@ -101,6 +114,12 @@ describe('ErpEmpresaService', () => {
   it('sem ERP vinculado não copia', async () => {
     const { servico } = montar({ semErp: true });
     await expect(servico.copiar(EMPRESA, { conexaoId: 'c1' }, 'u')).rejects.toThrow(/não tem ERP/);
+  });
+
+  it('ERP por API não copia consultas e manda para Entregas › Integração', async () => {
+    const { servico, conexoes } = montar({ porApi: true });
+    await expect(servico.copiar(EMPRESA, { conexaoId: 'c1' }, 'u')).rejects.toThrow(/Entregas › Integração/);
+    expect(conexoes.tipo).not.toHaveBeenCalled();
   });
 
   it('exige conexão da empresa com o mesmo tipo de banco do ERP', async () => {

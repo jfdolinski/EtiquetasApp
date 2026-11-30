@@ -56,7 +56,11 @@ export function Entregas() {
     ...(pode('entrega.financeiro') ? [{ id: 'financeiro' as const, rotulo: 'Financeiro' }] : []),
     ...(pode('entrega.configurar') ? [{ id: 'taxas' as const, rotulo: 'Taxas de entrega' }, { id: 'direcionamento' as const, rotulo: 'Direcionamento' }, { id: 'integracao' as const, rotulo: 'Integração' }, { id: 'configuracao' as const, rotulo: 'Configuração' }] : []),
   ];
-  const [aba, setAba] = useState<Aba>('chamadas');
+  // `/entregas?aba=integracao`: atalho de outras telas (ERP por API em Consultas SQL).
+  const [aba, setAba] = useState<Aba>(() => {
+    const pedida = new URLSearchParams(window.location.search).get('aba');
+    return abas.find((a) => a.id === pedida)?.id ?? 'chamadas';
+  });
   // Abrir uma chamada vindo de outra aba (Pedidos do ERP).
   const [abrir, setAbrir] = useState<string | null>(null);
   const config = useQuery({ queryKey: ['entregas-config'], queryFn: () => api<RespostaConfig>('/entregas/config') });

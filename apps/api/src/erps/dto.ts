@@ -1,4 +1,4 @@
-import { FINALIDADES_CONSULTA, TIPOS_BANCO, type FinalidadeConsulta, type TipoBanco } from '@etiquetas/shared';
+import { FINALIDADES_CONSULTA, TIPOS_ERP, type FinalidadeConsulta, type TipoErp } from '@etiquetas/shared';
 import { Type } from 'class-transformer';
 import {
   ArrayMaxSize,
@@ -28,8 +28,8 @@ export class CriarSistemaErpDto {
   @MaxLength(120)
   fabricante?: string;
 
-  @IsIn(TIPOS_BANCO, { message: 'Tipo de banco inválido.' })
-  tipoBanco: TipoBanco;
+  @IsIn(TIPOS_ERP, { message: 'Modo de conexão inválido.' })
+  tipoBanco: TipoErp;
 
   @IsOptional()
   @IsString()
@@ -50,8 +50,8 @@ export class AtualizarSistemaErpDto {
   fabricante?: string;
 
   @IsOptional()
-  @IsIn(TIPOS_BANCO, { message: 'Tipo de banco inválido.' })
-  tipoBanco?: TipoBanco;
+  @IsIn(TIPOS_ERP, { message: 'Modo de conexão inválido.' })
+  tipoBanco?: TipoErp;
 
   @IsOptional()
   @IsString()

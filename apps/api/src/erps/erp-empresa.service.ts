@@ -1,5 +1,6 @@
 import { BadRequestException, Injectable } from '@nestjs/common';
 import {
+  erpUsaBanco,
   situacaoCopia,
   type CampoDinamico,
   type CopiarTemplateResposta,
@@ -72,6 +73,9 @@ export class ErpEmpresaService {
   async copiar(empresaId: string, dto: CopiarTemplateDto, autorId: string): Promise<CopiarTemplateResposta> {
     const erp = await this.obter(empresaId);
     if (!erp.sistema) throw new BadRequestException('A empresa não tem ERP vinculado.');
+    if (!erpUsaBanco(erp.sistema.tipoBanco)) {
+      throw new BadRequestException(`O ${erp.sistema.nome} se conecta por API e não tem consultas: configure em Entregas › Integração.`);
+    }
     const tipoConexao = await this.conexoes.tipo(empresaId, dto.conexaoId).catch(() => {
       throw new BadRequestException('Conexão inválida para esta empresa.');
     });

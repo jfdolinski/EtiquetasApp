@@ -5,16 +5,20 @@ import {
   extrairPlaceholders,
   FINALIDADES_CONSULTA,
   ROTULO_FINALIDADE,
+  erpUsaBanco,
   ROTULO_TIPO_BANCO,
-  TIPOS_BANCO,
+  ROTULO_TIPO_ERP,
+  TIPOS_ERP,
   type CampoEsperado,
   type FinalidadeConsulta,
   type SistemaErpDetalhe,
   type TemplateConsultaResumo,
   type TipoBanco,
+  type TipoErp,
 } from '@etiquetas/shared';
 import { api } from '../../api';
 import { Alerta, Botao, Campo, Modal, Selecao, Selo } from '../../components/ui';
+import { AJUDA_MODO } from './Erps';
 
 export function EditorErp() {
   const { id } = useParams();
@@ -61,12 +65,13 @@ function Editor({ erp }: { erp: SistemaErpDetalhe }) {
         <div className="grid gap-3 sm:grid-cols-3">
           <Campo rotulo="Nome" required value={f.nome} onChange={(e) => setF({ ...f, nome: e.target.value })} />
           <Campo rotulo="Fabricante" value={f.fabricante} onChange={(e) => setF({ ...f, fabricante: e.target.value })} />
-          <Selecao rotulo="Banco de dados" value={f.tipoBanco} onChange={(e) => setF({ ...f, tipoBanco: e.target.value as TipoBanco })}>
-            {TIPOS_BANCO.map((t) => (
-              <option key={t} value={t}>{ROTULO_TIPO_BANCO[t]}</option>
+          <Selecao rotulo="Modo de conexão" value={f.tipoBanco} onChange={(e) => setF({ ...f, tipoBanco: e.target.value as TipoErp })}>
+            {TIPOS_ERP.map((t) => (
+              <option key={t} value={t}>{ROTULO_TIPO_ERP[t]}</option>
             ))}
           </Selecao>
         </div>
+        <p className="text-xs text-slate-500">{AJUDA_MODO}</p>
         <Campo rotulo="Descrição" value={f.descricao} onChange={(e) => setF({ ...f, descricao: e.target.value })} />
         <div className="flex flex-wrap items-center justify-between gap-2">
           <label className="flex items-center gap-2 text-sm">
@@ -82,6 +87,11 @@ function Editor({ erp }: { erp: SistemaErpDetalhe }) {
         </div>
       </form>
 
+      {!erpUsaBanco(erp.tipoBanco) ? (
+        <Alerta tipo="info">
+          Este ERP se conecta por API: não tem consultas. Os dados chegam pela integração, que cada empresa vinculada liga em Entregas › Integração (bloco FarmaERP).
+        </Alerta>
+      ) : (
       <section className="space-y-3">
         <div className="flex items-end justify-between gap-2">
           <div>
@@ -114,6 +124,7 @@ function Editor({ erp }: { erp: SistemaErpDetalhe }) {
           </article>
         ))}
       </section>
+      )}
 
       <Modal titulo={edicao?.consulta ? 'Editar consulta do template' : 'Nova consulta do template'} aberto={edicao !== null} aoFechar={() => setEdicao(null)} largo>
         {edicao && (
@@ -141,7 +152,7 @@ function FormTemplate({ erp, consulta, aoConcluir }: { erp: SistemaErpDetalhe; c
   const [campos, setCampos] = useState<CampoEsperado[]>(consulta?.camposEsperados ?? []);
   const erroSql = useMemo(() => {
     try {
-      extrairPlaceholders(f.sql, erp.tipoBanco);
+      extrairPlaceholders(f.sql, erp.tipoBanco as TipoBanco);
       return null;
     } catch (e) {
       return (e as Error).message;
@@ -177,7 +188,7 @@ function FormTemplate({ erp, consulta, aoConcluir }: { erp: SistemaErpDetalhe; c
         <Campo rotulo="Descrição" value={f.descricao} onChange={(e) => setF({ ...f, descricao: e.target.value })} />
       </div>
       <label className="block">
-        <span className="mb-1 block text-sm font-medium text-slate-700">SQL ({ROTULO_TIPO_BANCO[erp.tipoBanco]}, com placeholders)</span>
+        <span className="mb-1 block text-sm font-medium text-slate-700">SQL ({ROTULO_TIPO_BANCO[erp.tipoBanco as TipoBanco]}, com placeholders)</span>
         <textarea
           value={f.sql}
           onChange={(e) => setF({ ...f, sql: e.target.value })}

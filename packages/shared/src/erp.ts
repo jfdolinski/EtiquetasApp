@@ -1,4 +1,4 @@
-import type { TipoBanco } from './agente';
+import type { TipoErp } from './agente';
 import type { FinalidadeConsulta } from './consultas';
 
 /**
@@ -30,7 +30,8 @@ export interface SistemaErpResumo {
   id: string;
   nome: string;
   fabricante: string | null;
-  tipoBanco: TipoBanco;
+  /** Modo de conexão: banco de dados ou API (`erpUsaBanco`). */
+  tipoBanco: TipoErp;
   descricao: string | null;
   ativo: boolean;
   totalConsultas: number;

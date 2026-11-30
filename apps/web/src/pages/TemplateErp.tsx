@@ -2,9 +2,10 @@ import { useState } from 'react';
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import { Link } from 'react-router';
 import {
+  erpUsaBanco,
   ROTULO_FINALIDADE,
   ROTULO_SITUACAO_COPIA,
-  ROTULO_TIPO_BANCO,
+  ROTULO_TIPO_ERP,
   type ConexaoBancoResumo,
   type CopiarTemplateResposta,
   type ErpDaEmpresa,
@@ -49,6 +50,21 @@ export function PainelTemplateErp({ conexoes }: { conexoes: ConexaoBancoResumo[]
   });
 
   if (!erp?.sistema) return null;
+  if (!erpUsaBanco(erp.sistema.tipoBanco)) {
+    return (
+      <section className="mb-6 space-y-2 rounded-lg border border-blue-200 bg-blue-50/40 p-4" data-testid="erp-por-api">
+        <h2 className="text-base font-semibold">ERP da empresa: {erp.sistema.nome} (por API)</h2>
+        <p className="text-sm text-slate-600">
+          Este ERP manda os dados ao Flow pela API e não usa consultas SQL. A ligação é feita no bloco FarmaERP da aba Integração das Entregas: gerar a chave, cadastrar no FarmaERP e ligar os avisos.
+        </p>
+        {pode('entrega.configurar') ? (
+          <Link to="/entregas?aba=integracao" className="inline-block text-sm font-medium text-blue-700 hover:underline">Abrir Entregas › Integração</Link>
+        ) : (
+          <p className="text-xs text-slate-500">Quem tem a permissão de configurar as Entregas faz essa ligação.</p>
+        )}
+      </section>
+    );
+  }
   const faltam = erp.consultas.filter((c) => !c.copia);
 
   return (
@@ -57,7 +73,7 @@ export function PainelTemplateErp({ conexoes }: { conexoes: ConexaoBancoResumo[]
         <div>
           <h2 className="text-base font-semibold">Template do ERP: {erp.sistema.nome}</h2>
           <p className="text-sm text-slate-600">
-            {ROTULO_TIPO_BANCO[erp.sistema.tipoBanco]} · {erp.consultas.length} consulta(s) padrão. As cópias podem ser ajustadas livremente.
+            {ROTULO_TIPO_ERP[erp.sistema.tipoBanco]} · {erp.consultas.length} consulta(s) padrão. As cópias podem ser ajustadas livremente.
           </p>
         </div>
         {podeEditar && faltam.length > 0 && (
@@ -77,7 +93,7 @@ export function PainelTemplateErp({ conexoes }: { conexoes: ConexaoBancoResumo[]
       </div>
       {podeEditar && faltam.length > 0 && compativeis.length === 0 && (
         <Alerta tipo="info">
-          Cadastre em Bancos de dados uma conexão {ROTULO_TIPO_BANCO[erp.sistema.tipoBanco]} para copiar o template.
+          Cadastre em Bancos de dados uma conexão {ROTULO_TIPO_ERP[erp.sistema.tipoBanco]} para copiar o template.
         </Alerta>
       )}
       {(copiar.error ?? restaurar.error) && <Alerta>{(copiar.error ?? restaurar.error)!.message}</Alerta>}
