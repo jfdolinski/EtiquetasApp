@@ -1,10 +1,11 @@
 import { BadRequestException, Body, Controller, Get, Injectable, Put, Query } from '@nestjs/common';
 import { Throttle } from '@nestjs/throttler';
 import { Type } from 'class-transformer';
-import { IsBoolean, IsIn, IsInt, IsNumber, IsObject, IsOptional, IsString, Max, MaxLength, Min, MinLength, ValidateNested } from 'class-validator';
+import { ArrayMaxSize, IsArray, IsBoolean, IsIn, IsInt, IsNumber, IsObject, IsOptional, IsString, Max, MaxLength, Min, MinLength, ValidateNested } from 'class-validator';
 import {
   coordenadaValida,
   distanciaMetros,
+  MAX_FAIXAS_KM,
   posicaoAproximada,
   primeiroNome,
   RAIO_ATENDIMENTO_MAXIMO_KM,
@@ -53,6 +54,11 @@ class BaseDto {
   @IsString() @MaxLength(300) endereco: string;
 }
 
+class FaixaKmDto {
+  @IsNumber({}, { message: 'Informe o km final de cada faixa.' }) ateKm: number;
+  @IsInt({ message: 'Valor da faixa inválido.' }) @Min(0) valorCentavos: number;
+}
+
 class PrecoTipoDto {
   @IsInt() @Min(0) baseCentavos: number;
   @IsInt() @Min(0) porKmCentavos: number;
@@ -62,6 +68,7 @@ class PrecoTipoDto {
   @IsOptional() @IsInt() @Min(0) esperaToleranciaMinutos?: number;
   @IsOptional() @IsInt() @Min(0) esperaPorBlocoCentavos?: number;
   @IsOptional() @IsInt({ message: 'A parte do entregador vai de 0 a 100 %, sem casas decimais.' }) @Min(0, { message: 'A parte do entregador vai de 0 a 100 %.' }) @Max(100, { message: 'A parte do entregador vai de 0 a 100 %.' }) percentualEntregador?: number;
+  @IsOptional() @IsArray() @ArrayMaxSize(MAX_FAIXAS_KM) @ValidateNested({ each: true }) @Type(() => FaixaKmDto) faixasKm?: FaixaKmDto[];
 }
 
 class TabelaPrecosDto {

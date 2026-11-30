@@ -13,7 +13,7 @@ import {
   valorDaChamada,
   type NovaChamada,
 } from './entregas-chamadas';
-import { minutosNoPonto, valorDaEspera } from './entregas-servico';
+import { minutosNoPonto, valorDaDevolucao, valorDaEspera } from './entregas-servico';
 
 const SE = { lat: -23.5505, lon: -46.6333 };
 const PAULISTA = { lat: -23.5614, lon: -46.6559 };
@@ -60,6 +60,43 @@ describe('preço da chamada', () => {
     expect(r.metros).toBeGreaterThan(3500);
     expect(r.metros).toBeLessThan(4000);
     expect(r.segundos).toBeGreaterThan(400);
+  });
+});
+
+describe('faixas de km', () => {
+  const p = { baseCentavos: 999, porKmCentavos: 100, kmIncluso: 50, porParadaCentavos: 300, faixasKm: [{ ateKm: 5, valorCentavos: 800 }, { ateKm: 10, valorCentavos: 1000 }, { ateKm: 20, valorCentavos: 1500 }] };
+  it('cada distância cai na sua faixa; a virada é em metros', () => {
+    expect(valorDaChamada(p, 0)).toBe(800);
+    expect(valorDaChamada(p, 5000)).toBe(800);
+    expect(valorDaChamada(p, 5001)).toBe(1000);
+    expect(valorDaChamada(p, 10_000)).toBe(1000);
+    expect(valorDaChamada(p, 10_010)).toBe(1500);
+    expect(valorDaChamada(p, 20_000)).toBe(1500);
+  });
+  it('acima da última: valor dela + por km de cada km a mais; paradas somam', () => {
+    expect(valorDaChamada(p, 27_000)).toBe(1500 + 700);
+    expect(valorDaChamada(p, 20_500)).toBe(1550);
+    expect(valorDaChamada(p, 7000, 2)).toBe(1000 + 600);
+  });
+  it('sem faixas (ou vazio) vale base + km', () => {
+    expect(valorDaChamada({ ...p, faixasKm: [] }, 52_000)).toBe(999 + 200);
+    expect(valorDaChamada({ baseCentavos: 800, porKmCentavos: 150, kmIncluso: 3 }, 5000)).toBe(1100);
+  });
+  it('devolução com faixas: metade da faixa da volta', () => {
+    expect(valorDaDevolucao(p, 8000)).toBe(500);
+    expect(valorDaDevolucao({ baseCentavos: 800, porKmCentavos: 150, kmIncluso: 3 }, 4000)).toBe(1000);
+  });
+  it('validação das faixas', () => {
+    const t = (faixasKm: unknown) => problemaNaTabelaPrecos({ ...TABELA_PRECOS_PADRAO, ENTREGA: { ...TABELA_PRECOS_PADRAO.ENTREGA, faixasKm: faixasKm as never } });
+    expect(t(p.faixasKm)).toBeNull();
+    expect(t([{ ateKm: 1.1, valorCentavos: 500 }, { ateKm: 4.35, valorCentavos: 700 }, { ateKm: 8.7, valorCentavos: 900 }])).toBeNull();
+    expect(t([])).toBeNull();
+    expect(t([{ ateKm: 10, valorCentavos: 1000 }, { ateKm: 10, valorCentavos: 1500 }])).toMatch(/ordem crescente/);
+    expect(t([{ ateKm: 10, valorCentavos: 1000 }, { ateKm: 5, valorCentavos: 1500 }])).toMatch(/ordem crescente/);
+    expect(t([{ ateKm: 0, valorCentavos: 1000 }])).toMatch(/km final/);
+    expect(t([{ ateKm: 10.001, valorCentavos: 1000 }])).toMatch(/km final/);
+    expect(t([{ ateKm: 10, valorCentavos: 10.5 }])).toMatch(/Valor da faixa até 10 km/);
+    expect(t(Array.from({ length: 21 }, (_, i) => ({ ateKm: i + 1, valorCentavos: 100 })))).toMatch(/Até 20 faixas/);
   });
 });
 

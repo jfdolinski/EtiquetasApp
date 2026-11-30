@@ -85,6 +85,54 @@ export interface PrecoTipo {
    * taxa de cancelamento, extra, turno, bônus e desconto continuam em reais.
    */
   percentualEntregador?: number;
+  /**
+   * Taxa por faixa de distância: "até X km → R$ Y", em ordem, a primeira a partir de 0 km. Com faixas,
+   * elas substituem base e km incluso; acima da última, soma o `porKmCentavos` de cada km a mais.
+   * Sem o campo (ou vazio) vale base + km, como antes.
+   */
+  faixasKm?: FaixaKm[];
+}
+
+/** Até `ateKm` (inclusive, conferido em metros) a taxa é `valorCentavos`. */
+export interface FaixaKm {
+  ateKm: number;
+  valorCentavos: number;
+}
+
+export const MAX_FAIXAS_KM = 20;
+
+/** Faixas válidas: até 20, km crescente de 0,01 a 500 com até 2 casas, valor inteiro. */
+export function problemaNasFaixasKm(faixas: FaixaKm[] | undefined, nome: string): string | null {
+  if (faixas === undefined) return null;
+  if (!Array.isArray(faixas)) return `Faixas de km inválidas em ${nome}.`;
+  if (faixas.length > MAX_FAIXAS_KM) return `Até ${MAX_FAIXAS_KM} faixas de km em ${nome}.`;
+  let anterior = 0;
+  for (const f of faixas) {
+    const km = f?.ateKm;
+    if (typeof km !== 'number' || !Number.isFinite(km) || km <= 0 || km > 500 || Math.abs(Math.round(km * 100) - km * 100) > 1e-6) return `Faixa de km inválida em ${nome}: informe o km final, de 0,01 a 500.`;
+    if (km <= anterior) return `As faixas de km de ${nome} precisam estar em ordem crescente, sem repetir.`;
+    if (!Number.isInteger(f.valorCentavos) || f.valorCentavos < 0 || f.valorCentavos > 100_000_00) return `Valor da faixa até ${String(km).replace('.', ',')} km inválido em ${nome}.`;
+    anterior = km;
+  }
+  return null;
+}
+
+/** Faixas que valem (vazio = cobra por base + km). */
+export const faixasDoTipo = (p: Pick<PrecoTipo, 'faixasKm'>): FaixaKm[] => (Array.isArray(p.faixasKm) ? p.faixasKm : []);
+
+/**
+ * Valor pela distância, sem paradas: na faixa em que os metros caem (10,00 km na faixa 'até 10';
+ * 10,01 na seguinte) ou, acima da última, o valor dela mais cada km além, proporcional. Sem faixas,
+ * base + cada km além do incluso.
+ */
+export function valorPelaDistancia(p: PrecoTipo, metros: number): number {
+  const m = Math.max(0, metros);
+  const faixas = faixasDoTipo(p);
+  if (faixas.length === 0) return Math.round(p.baseCentavos + Math.max(0, m / 1000 - p.kmIncluso) * p.porKmCentavos);
+  const faixa = faixas.find((f) => m <= Math.round(f.ateKm * 1000));
+  if (faixa) return faixa.valorCentavos;
+  const ultima = faixas[faixas.length - 1];
+  return Math.round(ultima.valorCentavos + ((m - ultima.ateKm * 1000) / 1000) * p.porKmCentavos);
 }
 
 export type TabelaPrecos = Record<TipoChamada, PrecoTipo>;
@@ -107,15 +155,16 @@ export function problemaNaTabelaPrecos(t: TabelaPrecos): string | null {
     if (p.esperaToleranciaMinutos !== undefined && (!Number.isInteger(p.esperaToleranciaMinutos) || p.esperaToleranciaMinutos < 0 || p.esperaToleranciaMinutos > 120)) return `Tolerância da espera de 0 a 120 min em ${nome}.`;
     if (p.esperaPorBlocoCentavos !== undefined && (!Number.isInteger(p.esperaPorBlocoCentavos) || p.esperaPorBlocoCentavos < 0 || p.esperaPorBlocoCentavos > 100_00)) return `Valor da espera inválido em ${nome}.`;
     if (p.percentualEntregador !== undefined && (!Number.isInteger(p.percentualEntregador) || p.percentualEntregador < 0 || p.percentualEntregador > 100)) return `A parte do entregador vai de 0 a 100 % em ${nome}.`;
+    const faixas = problemaNasFaixasKm(p.faixasKm, nome);
+    if (faixas) return faixas;
     if (typeof p.kmIncluso !== 'number' || !Number.isFinite(p.kmIncluso) || p.kmIncluso < 0 || p.kmIncluso > 500) return `Km incluso inválido em ${nome}.`;
   }
   return null;
 }
 
-/** Base + cada km além do incluso (proporcional, arredondado no fim). */
+/** Pela distância (faixas ou base + km) mais cada parada extra. */
 export function valorDaChamada(p: PrecoTipo, metros: number, paradasExtras = 0): number {
-  const km = Math.max(0, metros) / 1000;
-  return Math.round(p.baseCentavos + Math.max(0, km - p.kmIncluso) * p.porKmCentavos + Math.max(0, paradasExtras) * (p.porParadaCentavos ?? 0));
+  return valorPelaDistancia(p, metros) + Math.max(0, paradasExtras) * (p.porParadaCentavos ?? 0);
 }
 
 export const PERCENTUAL_ENTREGADOR_PADRAO = 100;

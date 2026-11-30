@@ -3,7 +3,7 @@
 // entregas-app.test.ts.
 
 import type { PrecoTipo, SituacaoChamada, TabelaPrecos } from './entregas-chamadas';
-import { problemaNaTabelaPrecos } from './entregas-chamadas';
+import { faixasDoTipo, problemaNaTabelaPrecos, valorPelaDistancia } from './entregas-chamadas';
 
 // Espera -------------------------------------------------------------------------------------
 
@@ -38,9 +38,10 @@ export function valorDaEspera(minutos: number, r: RegraEspera): { blocos: number
 
 /**
  * Trecho de volta à origem quando a entrega não deu certo: metade da base mais o km rodado na volta
- * (todo ele, sem km incluso).
+ * (todo ele, sem km incluso). Com faixas de km: metade do valor da faixa da volta.
  */
 export function valorDaDevolucao(p: PrecoTipo, metros: number): number {
+  if (faixasDoTipo(p).length > 0) return Math.round(valorPelaDistancia(p, metros) / 2);
   return Math.round(p.baseCentavos / 2 + (Math.max(0, metros) / 1000) * p.porKmCentavos);
 }
 

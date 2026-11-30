@@ -159,7 +159,7 @@ function TaxasDeEntrega({ inicial }: { inicial: TabelaPrecos }) {
     <div className="max-w-3xl space-y-4">
       <div className="space-y-1 text-sm text-slate-600">
         <p>
-          A <strong>taxa de entrega</strong> de cada chamada é a base (cobre os km inclusos) + cada km a mais + as paradas e coletas extras + os adicionais de horário e região, nunca abaixo do mínimo da plataforma.
+          A <strong>taxa de entrega</strong> de cada chamada é a base (cobre os km inclusos) + cada km a mais, ou o valor da faixa de km, + as paradas e coletas extras + os adicionais de horário e região, nunca abaixo do mínimo da plataforma.
         </p>
         <p>
           O entregador recebe a <strong>parte dele na taxa</strong> (por exemplo, 90 % de R$ 10,00 = R$ 9,00) e, em reais, a espera, a volta à origem, a taxa de cancelamento e os extras. Ele vê só o valor dele antes de aceitar. Vale para as chamadas abertas daqui em diante.

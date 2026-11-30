@@ -76,6 +76,8 @@ export function tabelaLimpa(t: TabelaPrecos): TabelaPrecos {
       ...(opcional(p.taxaCancelamentoCentavos) !== undefined ? { taxaCancelamentoCentavos: opcional(p.taxaCancelamentoCentavos) } : {}),
       ...(opcional(p.esperaToleranciaMinutos) !== undefined ? { esperaToleranciaMinutos: opcional(p.esperaToleranciaMinutos) } : {}),
       ...(opcional(p.esperaPorBlocoCentavos) !== undefined ? { esperaPorBlocoCentavos: opcional(p.esperaPorBlocoCentavos) } : {}),
+      ...(opcional(p.percentualEntregador) !== undefined ? { percentualEntregador: opcional(p.percentualEntregador) } : {}),
+      ...(Array.isArray(p.faixasKm) && p.faixasKm.length ? { faixasKm: p.faixasKm.map((f) => ({ ateKm: Number(f?.ateKm), valorCentavos: Number(f?.valorCentavos) })) } : {}),
     };
   }
   return limpo;
