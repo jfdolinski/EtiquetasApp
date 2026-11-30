@@ -79,8 +79,8 @@ Uma chamada tem empresa, tipo, uma ou mais paradas e o valor.
 Cada empresa cadastra a taxa por tipo de serviço na aba **Taxas de entrega**; o super-admin define a tabela padrão e, opcionalmente, uma taxa mínima por chamada da plataforma.
 
 ```
-taxa = base do tipo
-     + km da rota × valor por km   (a partir de km_incluso)
+taxa = base do tipo + km da rota × valor por km (a partir de km_incluso)
+       ou, com faixas de km: valor da faixa da distância (acima da última: ela + valor por km de cada km a mais)
      + paradas e coletas extras × valor por parada
      + adicionais de horário e de região, em % ou valor fixo
      (nunca abaixo do mínimo da plataforma)
@@ -96,6 +96,8 @@ Exemplo: taxa de R$ 10,00 com o entregador a 90 % e um bloco de espera de R$ 2,0
 - A parte do entregador é **uma por tipo de serviço** (0 a 100 %, inteiro; tabela sem o campo = 100 %, como antes). A taxa e o percentual ficam gravados na chamada ao abrir (`taxa_centavos`, `percentual_entregador`): mudar a tabela não muda chamada já aberta. As chamadas de antes da mudança ficaram com 100 % e a taxa igual ao valor sem espera e volta.
 - `valor_centavos` continua sendo **o que o entregador recebe** (fechamento, extrato, ganhos, PDF, relatório e app usam ele). O entregador vê só esse valor; a empresa vê também a taxa e o percentual na prévia, no detalhe da chamada, no Financeiro, no relatório (taxas das concluídas, e a coluna no CSV) e na API de integração (`taxaCentavos`). No PDF do pagamento, a cópia da empresa traz a taxa e o percentual em cada chamada; a do entregador, só o valor pago.
 
+- **Faixas de km** (opcional, por tipo de serviço, `faixasKm`): "até X km → R$ Y", em ordem crescente, a primeira a partir de 0 km, até 20 faixas. A distância é a da rota da chamada, conferida em metros: 10,00 km fica na faixa "até 10", 10,01 km na seguinte. Acima da última faixa vale o valor dela + o "por km" de cada km a mais. Com faixas, base e km incluso não entram; paradas e coletas extras, adicionais, mínimo e o percentual do entregador continuam por cima. Devolução à origem com faixas: metade do valor da faixa da volta. Sem faixas, base + km como antes.
+- **A loja e a venda do app cobram pela distância** (opcional, `config.taxaPorDistancia` dos Pedidos): a taxa é a de uma Entrega da base de Entregas até o cliente (`ChamadasService.taxaAteOCliente`: ponto da localização do celular, senão o endereço no Nominatim), e o valor fixo de cada modalidade vira acréscimo (Expressa + R$ 5,00). Sem base ou sem achar o endereço, vale a taxa "quando não der para medir" + o acréscimo. O cliente vê a taxa ao completar o endereço (`POST /loja/:codigo/entrega`, `POST /pedidos/venda/entrega`); ao enviar, o servidor calcula de novo e, diferente da que ele viu (`taxaVistaCentavos`), responde 409 com a nova; sem esse campo (página aberta antes da mudança, app do vendedor antes do 1.4.0), recusa pedindo para atualizar. A taxa do pedido e a da chamada aberta depois são calculadas cada uma na sua hora e podem diferir (adicionais por horário, virada de faixa).
 - Tudo em **centavos**, regras puras no shared (`shared/entregas.ts`), testadas.
 - O valor mostrado na oferta é a parte do entregador. Só a espera e a devolução por ocorrência podem somar depois, e cada uma aparece separada no extrato.
 - A distância é a **da rota** (provedor de mapas); se a rota falhar, usa a linha reta × 1,4 e marca como estimada.

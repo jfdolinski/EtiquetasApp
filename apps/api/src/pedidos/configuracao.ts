@@ -107,6 +107,7 @@ function configLimpa(c: Partial<ConfigPedidos>): ConfigPedidos {
     dadosDoCatalogo: c.dadosDoCatalogo === true,
     pedidoMinimoCentavos: c.pedidoMinimoCentavos === null || c.pedidoMinimoCentavos === undefined ? null : (c.pedidoMinimoCentavos as number),
     modalidades,
+    taxaPorDistancia: { ativa: c.taxaPorDistancia?.ativa === true, semPontoCentavos: Number.isInteger(c.taxaPorDistancia?.semPontoCentavos) ? c.taxaPorDistancia!.semPontoCentavos : 0 },
     mensagem: texto(c.mensagem, 1000),
     enderecoRetirada: texto(c.enderecoRetirada, 1000),
     localRetirada:

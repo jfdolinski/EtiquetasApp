@@ -43,6 +43,7 @@ import {
   type PedidoCriado,
   type PedidoPublico,
   type SituacaoPedido,
+  type CotacaoEntrega,
 } from '@etiquetas/shared';
 
 /**
@@ -651,7 +652,40 @@ function Finalizar({
   const [erro, setErro] = useState<string | null>(null);
   const [mudancas, setMudancas] = useState<MudancaCarrinho[]>([]);
 
-  const taxa = catalogo.modalidades.find((m) => m.modalidade === modalidade)?.precoCentavos ?? 0;
+  // Taxa pela distância: cotada no servidor a cada endereço completo (a conta usa a base da loja e o mapa).
+  const [cotacao, setCotacao] = useState<{ chave: string; valor: CotacaoEntrega } | null>(null);
+  const [cotando, setCotando] = useState(false);
+  const [falhouCotacao, setFalhouCotacao] = useState(false);
+  const [tentativa, setTentativa] = useState(0);
+  const enderecoCompleto = !problemaNoEndereco(endereco);
+  // Só o que muda a conta: complemento, bairro e CEP não mexem no ponto.
+  const chaveCotacao = JSON.stringify([endereco.rua.trim(), endereco.semNumero ? '' : endereco.numero.trim(), endereco.cidade.trim(), endereco.uf, localizacao, tentativa]);
+  useEffect(() => {
+    if (!catalogo.taxaPorDistancia || !enderecoCompleto) return;
+    if (cotacao?.chave === chaveCotacao) return;
+    let valendo = true;
+    const t = setTimeout(() => {
+      setCotando(true);
+      setFalhouCotacao(false);
+      pedir<CotacaoEntrega>(`${codigo}/entrega`, { endereco: { ...endereco, localizacao } })
+        .then((valor) => valendo && setCotacao({ chave: chaveCotacao, valor }))
+        .catch(() => valendo && (setCotacao(null), setFalhouCotacao(true)))
+        .finally(() => valendo && setCotando(false));
+    }, 700);
+    return () => {
+      valendo = false;
+      clearTimeout(t);
+    };
+  }, [catalogo.taxaPorDistancia, enderecoCompleto, chaveCotacao]); // eslint-disable-line react-hooks/exhaustive-deps
+  const cotacaoValida = cotacao?.chave === chaveCotacao ? cotacao.valor : null;
+  /** Nulo: depende do endereço e ainda não foi cotada. */
+  const precoDe = (m: ModalidadeEntrega): number | null => {
+    const fixo = catalogo.modalidades.find((x) => x.modalidade === m)?.precoCentavos ?? 0;
+    if (!catalogo.taxaPorDistancia || m === 'RETIRADA') return fixo;
+    return cotacaoValida?.modalidades.find((x) => x.modalidade === m)?.precoCentavos ?? null;
+  };
+  const taxaCotada = precoDe(modalidade);
+  const taxa = taxaCotada ?? 0;
   const total = subtotal + taxa;
   const trocoPara_ = semTroco || pagamento !== 'DINHEIRO' ? null : centavosDe(trocoTexto);
   const troco = trocoPara_ === null ? null : trocoPara(total, trocoPara_);
@@ -671,6 +705,8 @@ function Finalizar({
           ? problemaNoEndereco(endereco)
           : modalidade === 'AGENDADA' && !faixa
             ? 'Escolha o dia e o horário da entrega.'
+            : taxaCotada === null
+              ? cotando || !falhouCotacao ? 'Calculando a taxa de entrega…' : 'Não deu para calcular a taxa de entrega agora. Confira o endereço ou tente de novo.'
             : pagamento === 'DINHEIRO' && !semTroco && (trocoPara_ === null || troco === null)
               ? `Diga para quanto é o troco (o total é ${formatarCentavos(total)}), ou marque que não precisa.`
               : documento.trim() && !documentoDoTomador(documento)
@@ -705,6 +741,7 @@ function Finalizar({
       trocoParaCentavos: trocoPara_,
       observacao: observacao.trim(),
       ...(documento.trim() ? { documento: documento.trim() } : {}),
+      ...(catalogo.taxaPorDistancia && comEndereco ? { taxaVistaCentavos: taxa } : {}),
     };
     try {
       const r = await pedir<PedidoCriado>(`${codigo}/pedidos`, corpo);
@@ -713,7 +750,11 @@ function Finalizar({
     } catch (e) {
       const x = e as ErroLoja;
       const corpoErro = x.corpo as { mudancas?: MudancaCarrinho[]; itens?: { codigo: string; quantidade: number }[] } | null;
-      if (x.status === 409 && corpoErro?.mudancas) {
+      const novaTaxa = (x.corpo as { taxaCentavos?: number } | null)?.taxaCentavos;
+      if (x.status === 409 && typeof novaTaxa === 'number' && cotacaoValida) {
+        setCotacao({ chave: chaveCotacao, valor: { ...cotacaoValida, modalidades: cotacaoValida.modalidades.map((m) => (m.modalidade === modalidade ? { ...m, precoCentavos: novaTaxa } : m)) } });
+        setErro(x.message);
+      } else if (x.status === 409 && corpoErro?.mudancas) {
         setMudancas(corpoErro.mudancas);
         await aoMudanca(corpoErro.itens ?? []);
       } else setErro(x.message);
@@ -750,7 +791,7 @@ function Finalizar({
                 <input type="radio" name="modalidade" checked={modalidade === m.modalidade} onChange={() => setModalidade(m.modalidade)} />
                 <span className="text-sm font-medium">{ROTULO_MODALIDADE[m.modalidade].titulo}</span>
               </span>
-              <span className="text-sm">{m.precoCentavos ? formatarCentavos(m.precoCentavos) : 'Grátis'}</span>
+              <span className="text-sm" data-testid={`taxa-${m.modalidade}`}>{precoDe(m.modalidade) === null ? (cotando ? 'Calculando…' : 'Pelo endereço') : precoDe(m.modalidade) ? formatarCentavos(precoDe(m.modalidade)!) : 'Grátis'}</span>
             </label>
           ))}
         </div>
@@ -859,7 +900,7 @@ function Finalizar({
       <Bloco titulo="Resumo">
         <dl className="space-y-1 text-sm">
           <Linha rotulo={`Produtos (${unidadesDe(linhas)})`} valor={formatarCentavos(subtotal)} />
-          <Linha rotulo={ROTULO_MODALIDADE[modalidade].titulo} valor={taxa ? formatarCentavos(taxa) : 'Grátis'} />
+          <Linha rotulo={ROTULO_MODALIDADE[modalidade].titulo} valor={taxaCotada === null ? 'Pelo endereço' : taxa ? formatarCentavos(taxa) : 'Grátis'} />
           <Linha rotulo="Total" valor={formatarCentavos(total)} forte />
         </dl>
       </Bloco>
@@ -877,6 +918,11 @@ function Finalizar({
       )}
       {erro && <p role="alert" className="rounded-md bg-red-50 p-3 text-sm text-red-800">{erro}</p>}
       {problema && <p className="text-sm text-amber-700">{problema}</p>}
+      {falhouCotacao && taxaCotada === null && !cotando && (
+        <button type="button" className="text-sm font-medium text-blue-700 underline" onClick={() => setTentativa((n) => n + 1)}>
+          Calcular a taxa de novo
+        </button>
+      )}
       <p className="text-xs text-slate-500">Seu nome, celular e endereço são usados só para este pedido, por {catalogo.empresa}.</p>
       <button type="button" disabled={!!problema || enviando || linhas.length === 0} onClick={() => void enviar()} className="w-full rounded-full bg-blue-600 py-3 text-base font-semibold text-white disabled:bg-slate-300">
         {enviando ? 'Enviando…' : `Enviar pedido · ${formatarCentavos(total)}`}

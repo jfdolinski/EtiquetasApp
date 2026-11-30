@@ -106,7 +106,7 @@ Os campos que pedem explicação:
 
 - **`situacao`:** pode ser `ABERTA`, `ACEITA`, `NA_COLETA`, `COLETADA`, `NO_DESTINO`, `CONCLUIDA`, `OCORRENCIA` ou `CANCELADA`.
 - **`situacaoTexto`:** a frase que o cliente vê no acompanhamento.
-- **`taxaCentavos`:** a taxa de entrega, calculada pela tabela da empresa ao abrir.
+- **`taxaCentavos`:** a taxa de entrega, calculada pela tabela da empresa ao abrir (base + km ou a faixa de km da distância, conforme a empresa configurou).
 - **`valorCentavos`:** o que a empresa paga ao entregador: a parte dele na taxa (o percentual da tabela) mais a espera e a volta à origem, em reais. Cancelada depois do aceite, vira a taxa de cancelamento.
 - **`entregador`:** aparece depois do aceite. Traz só o primeiro nome.
 - **`codigoConfirmacao`:** o código que o cliente informa ao receber. Repasse ao cliente. Vem `null` quando a chamada termina, nas paradas seguintes, e quando a empresa usa só a assinatura.

@@ -36,6 +36,11 @@ import {
   textoProximaAbertura,
   totaisDoPedido,
   type CatalogoPublico,
+  type CotacaoEntrega,
+  cobraPorDistancia,
+  problemaNoEndereco,
+  taxaDaModalidade,
+  formatarCentavos,
   type ConfigPedidos,
   type EnderecoPedido,
   type FaixaAgendamento,
@@ -61,11 +66,35 @@ import { PrismaService } from '../prisma/prisma.service';
 import { horaLocal } from '../telas/hora';
 import { CepService } from './cep';
 import { RastreioService } from '../entregas/rastreio';
+import { ChamadasService } from '../entregas/chamadas';
 import { estadoDe } from './painel';
 
 /** Um mesmo aparelho, numa mesma loja, por hora: acima disso é brincadeira ou robô. */
 export const MAX_PEDIDOS_POR_ORIGEM_HORA = 10;
 const CODIGO = /^[A-Za-z0-9_-]{8,64}$/;
+
+/** Taxa de cada modalidade para este endereço: pela distância (com o acréscimo) ou fixa. */
+export async function cotarEntrega(chamadas: ChamadasService, empresaId: string, cfg: ConfigPedidos, permitidas: ModalidadeEntrega[], endereco: EnderecoPedido): Promise<CotacaoEntrega> {
+  const precisa = permitidas.some((m) => cobraPorDistancia(cfg.taxaPorDistancia, m));
+  const t = precisa ? await chamadas.taxaAteOCliente(empresaId, endereco) : { medida: 'SEM_PONTO' as const, metros: null, taxaCentavos: null };
+  return { medida: t.medida, metros: t.metros, modalidades: permitidas.map((m) => ({ modalidade: m, precoCentavos: taxaDaModalidade(cfg.modalidades, cfg.taxaPorDistancia, m, t.taxaCentavos) })) };
+}
+
+/**
+ * Taxa do pedido calculada no servidor. Pela distância, confere com a que o cliente viu
+ * (`taxaVistaCentavos`): diferente, 409 para ele conferir. Sem o campo (página aberta antes da
+ * mudança, app antigo), recusa: ninguém viu a taxa, e o total gravado não pode ser surpresa.
+ */
+export async function taxaDoPedido(chamadas: ChamadasService, empresaId: string, cfg: ConfigPedidos, p: Pick<NovoPedido, 'modalidade' | 'endereco' | 'taxaVistaCentavos'>, semTaxaVista: string): Promise<number> {
+  if (!cobraPorDistancia(cfg.taxaPorDistancia, p.modalidade) || !p.endereco || problemaNoEndereco(p.endereco)) return cfg.modalidades[p.modalidade]?.precoCentavos ?? 0;
+  if (p.taxaVistaCentavos === undefined || p.taxaVistaCentavos === null) throw new ConflictException(semTaxaVista);
+  const { taxaCentavos } = await chamadas.taxaAteOCliente(empresaId, p.endereco);
+  const taxa = taxaDaModalidade(cfg.modalidades, cfg.taxaPorDistancia, p.modalidade, taxaCentavos);
+  if (p.taxaVistaCentavos !== taxa) {
+    throw new ConflictException({ message: `A taxa de entrega para este endereço agora é ${formatarCentavos(taxa)}. Confira e envie de novo.`, taxaCentavos: taxa });
+  }
+  return taxa;
+}
 
 class NovoPedidoDto implements NovoPedido {
   @IsArray()
@@ -106,6 +135,15 @@ class NovoPedidoDto implements NovoPedido {
   @IsString()
   @MaxLength(20)
   documento?: string | null;
+
+  @IsOptional()
+  @IsInt()
+  taxaVistaCentavos?: number;
+}
+
+class CotacaoDto {
+  @IsObject()
+  endereco: EnderecoPedido;
 }
 
 class CancelarPeloClienteDto {
@@ -182,6 +220,7 @@ export class LojaService {
     private readonly auditoria: AuditoriaService,
     private readonly ceps: CepService,
     private readonly rastreio: RastreioService,
+    private readonly chamadas: ChamadasService,
   ) {}
 
   /** O link que não existe e o catálogo fora do ar respondem diferente: o primeiro pode ser um link digitado errado. */
@@ -222,6 +261,7 @@ export class LojaService {
       abreEm: aberta ? null : textoProximaAbertura(horario, diaSemana, hora),
       hoje,
       modalidades: permitidas.map((m) => ({ modalidade: m, precoCentavos: cfg.modalidades[m].precoCentavos })),
+      ...(permitidas.some((m) => cobraPorDistancia(cfg.taxaPorDistancia, m)) ? { taxaPorDistancia: true } : {}),
       enderecoRetirada: permitidas.includes('RETIRADA') ? cfg.enderecoRetirada : null,
       localRetirada: permitidas.includes('RETIRADA') ? (cfg.localRetirada ?? null) : null,
       whatsappLoja: telefoneDaLoja(cfg.whatsappLoja ?? ''),
@@ -292,6 +332,17 @@ ${logo ? `<meta property="og:image" content="${e(origem + logo)}">\n` : ''}<meta
     return this.ceps.consultar(normalizado);
   }
 
+  /** A taxa de cada forma de entrega para o endereço que o cliente digitou. */
+  async cotacao(codigo: string, endereco: EnderecoPedido, agora = new Date()): Promise<CotacaoEntrega> {
+    const l = await this.loja(codigo, agora);
+    const { cfg, aberta, faixas } = this.contexto(l, agora);
+    const limpo = enderecoLimpo(endereco);
+    const problema = problemaNoEndereco(limpo);
+    if (problema) throw new BadRequestException(problema);
+    const permitidas = modalidadesPermitidas(cfg.modalidades, aberta).filter((m) => m !== 'AGENDADA' || faixas.length > 0);
+    return cotarEntrega(this.chamadas, l.empresaId, cfg, permitidas, limpo);
+  }
+
   async criar(codigo: string, dto: NovoPedidoDto, ip: string, agora = new Date()): Promise<PedidoCriado> {
     const l = await this.loja(codigo, agora);
     const { cfg, aberta, faixas } = this.contexto(l, agora);
@@ -306,12 +357,12 @@ ${logo ? `<meta property="og:image" content="${e(origem + logo)}">\n` : ''}<meta
     const { itens, mudancas } = conferirCarrinho(carrinho, await catalogoComReservas(this.prisma, l.empresaId, l.itens as unknown as ItemCatalogo[]));
     if (mudancas.length) recusaPorMudanca(mudancas, itens);
     const pedido: NovoPedido = { ...dto, itens: carrinho, endereco: dto.endereco ? enderecoLimpo(dto.endereco) : null, agendamento: dto.agendamento ?? null, trocoParaCentavos: dto.trocoParaCentavos ?? null, observacao: dto.observacao ?? '' };
-    const problema = problemaNoPedido(pedido, itens, { modalidades: cfg.modalidades, aberta, faixas, pedidoMinimoCentavos: cfg.pedidoMinimoCentavos });
+    const taxa = await taxaDoPedido(this.chamadas, l.empresaId, cfg, pedido, 'A taxa de entrega agora depende do endereço. Atualize a página e confira o total.');
+    const problema = problemaNoPedido(pedido, itens, { modalidades: cfg.modalidades, aberta, faixas, pedidoMinimoCentavos: cfg.pedidoMinimoCentavos, taxaCentavos: taxa });
     if (problema) throw new BadRequestException(problema);
     const documento = (dto.documento ?? '').trim() ? documentoDoTomador(dto.documento) : null;
     if ((dto.documento ?? '').trim() && !documento) throw new BadRequestException('CPF ou CNPJ para a nota fiscal inválido.');
 
-    const taxa = cfg.modalidades[pedido.modalidade].precoCentavos;
     const troco = pedido.pagamento === 'DINHEIRO' ? pedido.trocoParaCentavos : null;
     const totais = totaisDoPedido(itens, taxa, troco);
     const codigoAcompanhamento = randomBytes(16).toString('base64url');
@@ -539,6 +590,13 @@ export class LojaController {
   @Throttle({ default: { limit: 20, ttl: 60_000 } })
   cep(@Param('codigo') codigo: string, @Param('cep') cep: string) {
     return this.loja.cep(codigo, cep);
+  }
+
+  @Post(':codigo/entrega')
+  @Publico()
+  @Throttle({ default: { limit: 20, ttl: 60_000 } })
+  cotacao(@Param('codigo') codigo: string, @Body() dto: CotacaoDto) {
+    return this.loja.cotacao(codigo, dto.endereco);
   }
 
   @Post(':codigo/pedidos')

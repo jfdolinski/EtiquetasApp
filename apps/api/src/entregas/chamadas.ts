@@ -118,6 +118,8 @@ import {
   type OfertaResumo,
   type ParadaChamada,
   type PreviaChamada,
+  type MedidaDaTaxa,
+  textoEndereco,
   type SituacaoChamada,
   type TipoChamada,
   type TipoVeiculo,
@@ -340,6 +342,38 @@ export class ChamadasService implements OnApplicationBootstrap, OnModuleDestroy 
     const percentualEntregador = percentualDoEntregador(cfg.precos[c.tipo]);
     const valorCentavos = parteDoEntregador(taxaCentavos, percentualEntregador);
     return { ...rota, valorTabelaCentavos, adicionais, taxaCentavos, percentualEntregador, valorCentavos, minimoAplicado: taxaCentavos > bruto };
+  }
+
+  /**
+   * Taxa de entrega da base até o cliente, como a prévia de uma Entrega (faixas ou base + km,
+   * adicionais, mínimo): a loja e o vendedor cobram por ela. O ponto é a localização do celular ou,
+   * sem ela, o endereço procurado no mapa. Sem base, sem ponto ou fora do que a chamada aceita
+   * (mesmo lugar, mais de 200 km), `taxaCentavos` nulo.
+   */
+  async taxaAteOCliente(empresaId: string, e: EnderecoPedido): Promise<{ medida: MedidaDaTaxa; metros: number | null; taxaCentavos: number | null }> {
+    const semMedir = { medida: 'SEM_PONTO' as const, metros: null, taxaCentavos: null };
+    const { base } = await this.empresas.config(empresaId);
+    if (!base) return semMedir;
+    let ponto: { lat: number; lon: number } | null = null;
+    let medida: MedidaDaTaxa = 'SEM_PONTO';
+    if (e.localizacao) {
+      ponto = { lat: e.localizacao.latitude, lon: e.localizacao.longitude };
+      medida = 'LOCALIZACAO';
+    } else {
+      const achados = await this.mapas.geocodificar(`${e.rua}, ${e.semNumero ? '' : e.numero}, ${e.cidade}, ${e.uf}`).catch(() => []);
+      if (achados[0]) {
+        ponto = { lat: achados[0].lat, lon: achados[0].lon };
+        medida = 'ENDERECO';
+      }
+    }
+    if (!ponto) return semMedir;
+    const vazio = { contato: '', telefone: '', instrucoes: '' };
+    try {
+      const p = await this.previa(empresaId, { tipo: 'ENTREGA', origem: { lat: base.lat, lon: base.lon, endereco: base.endereco.trim().length >= 5 ? base.endereco : 'Base da empresa', ...vazio }, destino: { ...ponto, endereco: textoEndereco(e).slice(0, 300), ...vazio }, serieEsperada: null, observacao: '' });
+      return { medida, metros: p.metros, taxaCentavos: p.taxaCentavos };
+    } catch {
+      return semMedir;
+    }
   }
 
   async criar(empresaId: string, dto: NovaChamadaDto, autorId: string | null, extra: { referenciaExterna?: string | null; aberturaPor?: string } = {}): Promise<ChamadaResumo> {

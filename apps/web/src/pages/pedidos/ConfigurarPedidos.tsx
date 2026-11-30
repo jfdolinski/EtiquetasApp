@@ -64,6 +64,8 @@ interface Formulario {
   dadosDoCatalogo: boolean;
   minimo: string;
   modalidades: Record<ModalidadeEntrega, { ativa: boolean; preco: string }>;
+  porDistancia: boolean;
+  semPonto: string;
   mensagem: string;
   enderecoRetirada: string;
   /** Como digitado: "-23.55, -46.63" ou o link do Google Maps. */
@@ -93,6 +95,8 @@ function formularioDe(c: ConfiguracaoPedidosResumo): Formulario {
     dadosDoCatalogo: k.dadosDoCatalogo ?? false,
     minimo: k.pedidoMinimoCentavos ? reais(k.pedidoMinimoCentavos) : '',
     modalidades: Object.fromEntries(MODALIDADES_ENTREGA.map((m) => [m, { ativa: k.modalidades[m].ativa, preco: reais(k.modalidades[m].precoCentavos) }])) as Formulario['modalidades'],
+    porDistancia: k.taxaPorDistancia?.ativa ?? false,
+    semPonto: reais(k.taxaPorDistancia?.semPontoCentavos ?? 0),
     mensagem: k.mensagem,
     enderecoRetirada: k.enderecoRetirada,
     localRetirada: textoDoPonto(k.localRetirada ?? null),
@@ -119,6 +123,7 @@ function corpoDe(f: Formulario): SalvarConfiguracaoPedidos {
     dadosDoCatalogo: f.dadosDoCatalogo,
     pedidoMinimoCentavos: f.minimo.trim() ? centavosDoCampo(f.minimo) : null,
     modalidades: Object.fromEntries(MODALIDADES_ENTREGA.map((m) => [m, { ativa: f.modalidades[m].ativa, precoCentavos: f.modalidades[m].ativa ? centavosDoCampo(f.modalidades[m].preco) : 0 }])) as ConfigPedidos['modalidades'],
+    taxaPorDistancia: { ativa: f.porDistancia, semPontoCentavos: f.porDistancia ? centavosDoCampo(f.semPonto) : 0 },
     mensagem: f.mensagem,
     enderecoRetirada: f.enderecoRetirada,
     localRetirada: pontoDoTexto(f.localRetirada),
@@ -298,6 +303,25 @@ export function ConfigurarPedidos() {
         </Secao>
 
         <Secao titulo="Entrega e pedido mínimo">
+          <div className="space-y-2 rounded-md border border-slate-200 p-2.5" data-testid="taxa-por-distancia">
+            <label className="flex items-start gap-2 text-sm">
+              <input type="checkbox" className="mt-0.5" checked={f.porDistancia} onChange={(e) => mudar({ porDistancia: e.target.checked })} />
+              <span>
+                <span className="font-medium text-slate-900">Cobrar a entrega pela distância</span>
+                <span className="block text-xs text-slate-500">
+                  A taxa sai da aba Taxas de entrega (tipo Entrega: faixas de km ou base + km, com os adicionais), da base de Entregas até o cliente, pela localização do celular ou pelo endereço no mapa. O valor de cada forma de entrega abaixo vira um acréscimo (ex.: Expressa + R$ 5,00).
+                </span>
+              </span>
+            </label>
+            {f.porDistancia && (
+              <label className="flex flex-wrap items-center gap-1.5 text-sm text-slate-700">
+                Quando não der para medir (sem base de Entregas ou endereço não achado no mapa): R$
+                <input aria-label="Taxa quando não der para medir a distância" inputMode="decimal" className="w-24 rounded-md border border-slate-300 px-2 py-1.5 text-sm" value={f.semPonto} onChange={(e) => mudar({ semPonto: e.target.value })} />
+              </label>
+            )}
+            {f.porDistancia && centavosDoCampo(f.semPonto) === 0 && <p className="text-xs text-amber-700">Com R$ 0,00 aqui, quem não for achado no mapa paga só o acréscimo da forma de entrega.</p>}
+            {f.porDistancia && <p className="text-xs text-slate-500">Vendedores com o aplicativo antes da versão 1.4.0 não conseguem lançar venda com entrega enquanto esta opção estiver ligada.</p>}
+          </div>
           <div className="space-y-2">
             {MODALIDADES_ENTREGA.map((m) => (
               <div key={m} className="flex flex-wrap items-center gap-3 rounded-md border border-slate-200 p-2.5">
@@ -310,7 +334,7 @@ export function ConfigurarPedidos() {
                 </label>
                 {f.modalidades[m].ativa && (
                   <label className="flex items-center gap-1.5 text-sm text-slate-700">
-                    Taxa R$
+                    {f.porDistancia && m !== 'RETIRADA' ? 'Acréscimo R$' : 'Taxa R$'}
                     <input aria-label={`Taxa de ${ROTULO_MODALIDADE[m].titulo}`} inputMode="decimal" className="w-24 rounded-md border border-slate-300 px-2 py-1.5 text-sm" value={f.modalidades[m].preco} onChange={(e) => mudar({ modalidades: { ...f.modalidades, [m]: { ...f.modalidades[m], preco: e.target.value } } })} />
                   </label>
                 )}

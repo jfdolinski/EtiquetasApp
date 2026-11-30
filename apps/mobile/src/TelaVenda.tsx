@@ -1,7 +1,7 @@
 import { useEffect, useMemo, useRef, useState } from 'react';
 import { Linking, Pressable, ScrollView, StyleSheet, Text, TextInput, View } from 'react-native';
 import { useCameraPermissions } from 'expo-camera';
-import type { CatalogoVenda, VendaCriada } from '../../../packages/shared/src/pedidos';
+import type { CatalogoVenda, CotacaoEntrega, VendaCriada } from '../../../packages/shared/src/pedidos';
 import type { UsuarioLogado } from '../../../packages/shared/src/tipos';
 import { ErroApi, guardarVenda, lerVendaGuardada, type Api } from './api';
 import { LeitorCodigo } from './LeitorCodigo';
@@ -116,8 +116,41 @@ export function TelaVenda({ api, usuario, servidor, aoSair }: { api: Api; usuari
 
   const subtotal = itens.reduce((s, i) => s + i.quantidade * i.precoCentavos, 0);
   const unidades = itens.reduce((s, i) => s + i.quantidade, 0);
-  const modalidade = catalogo?.modalidades.find((m) => m.modalidade === c.modalidade) ?? null;
-  const taxa = modalidade?.precoCentavos ?? 0;
+  // Taxa pela distância: o servidor calcula para o endereço do cliente (base da loja e mapa).
+  const enderecoDoCliente = { cep: c.cep.replace(/D/g, ''), rua: c.rua, numero: c.numero, semNumero: c.semNumero, complemento: c.complemento, bairro: c.bairro, cidade: c.cidade, uf: c.uf.trim().toUpperCase() };
+  const enderecoCompleto = enderecoDoCliente.cep.length === 8 && !!c.rua.trim() && (c.semNumero || !!c.numero.trim()) && !!c.bairro.trim() && !!c.cidade.trim() && enderecoDoCliente.uf.length === 2;
+  const [tentativa, setTentativa] = useState(0);
+  // Só o que muda a conta: complemento, bairro e CEP não mexem no ponto.
+  const chaveCotacao = JSON.stringify([c.rua.trim(), c.semNumero ? '' : c.numero.trim(), c.cidade.trim(), enderecoDoCliente.uf, tentativa]);
+  const [cotacao, setCotacao] = useState<{ chave: string; valor: CotacaoEntrega } | null>(null);
+  const [cotando, setCotando] = useState(false);
+  const [falhouCotacao, setFalhouCotacao] = useState(false);
+  useEffect(() => {
+    if (!catalogo?.taxaPorDistancia || !enderecoCompleto || cotacao?.chave === chaveCotacao) return;
+    let valendo = true;
+    const t = setTimeout(() => {
+      setCotando(true);
+      setFalhouCotacao(false);
+      api<CotacaoEntrega>('/pedidos/venda/entrega', { metodo: 'POST', corpo: { endereco: enderecoDoCliente } })
+        .then((valor) => valendo && setCotacao({ chave: chaveCotacao, valor }))
+        .catch(() => valendo && (setCotacao(null), setFalhouCotacao(true)))
+        .finally(() => valendo && setCotando(false));
+    }, 800);
+    return () => {
+      valendo = false;
+      clearTimeout(t);
+    };
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [catalogo?.taxaPorDistancia, enderecoCompleto, chaveCotacao]);
+  const cotacaoValida = cotacao?.chave === chaveCotacao ? cotacao.valor : null;
+  /** Nulo: depende do endereço e ainda não foi calculada. */
+  const precoDe = (m: ModalidadeApp): number | null => {
+    const fixo = catalogo?.modalidades.find((x) => x.modalidade === m)?.precoCentavos ?? 0;
+    if (!catalogo?.taxaPorDistancia || m === 'RETIRADA') return fixo;
+    return cotacaoValida?.modalidades.find((x) => x.modalidade === m)?.precoCentavos ?? null;
+  };
+  const taxaCalculada = c.modalidade ? precoDe(c.modalidade) : 0;
+  const taxa = taxaCalculada ?? 0;
   const desconto = centavosDoCampo(c.desconto);
   const maximoDesconto = catalogo ? descontoMaximoCentavos(subtotal, catalogo.descontoMaximoPercentual) : 0;
   const total = Math.max(0, subtotal + taxa - Math.max(0, desconto));
@@ -176,6 +209,7 @@ export function TelaVenda({ api, usuario, servidor, aoSair }: { api: Api; usuari
     if (!c.modalidade) return setErro('Escolha a forma de entrega.');
     if (!c.pagamento) return setErro('Escolha a forma de pagamento.');
     if (!normalizarCelular(c.telefone)) return setErro('Informe o celular do cliente com DDD, como (11) 98765-4321.');
+    if (taxaCalculada === null) return setErro(cotando ? 'Calculando a taxa de entrega…' : 'Preencha o endereço completo para calcular a taxa de entrega.');
     const faixa = c.modalidade === 'AGENDADA' ? (catalogo.faixas.find((f) => chaveFaixa(f) === c.faixa) ?? null) : null;
     const corpo = {
       itens: itens.map((i) => ({ codigo: i.codigo, quantidade: i.quantidade, precoCentavos: i.precoCentavos, ...(i.observacao?.trim() ? { observacao: i.observacao.trim() } : {}) })),
@@ -188,6 +222,7 @@ export function TelaVenda({ api, usuario, servidor, aoSair }: { api: Api; usuari
       trocoParaCentavos: c.pagamento === 'DINHEIRO' && c.troco.trim() ? centavosDoCampo(c.troco) : null,
       observacao: c.observacao,
       descontoCentavos: desconto,
+      ...(catalogo.taxaPorDistancia && c.modalidade !== 'RETIRADA' ? { taxaVistaCentavos: taxa } : {}),
     };
     setOcupado(true);
     try {
@@ -199,6 +234,8 @@ export function TelaVenda({ api, usuario, servidor, aoSair }: { api: Api; usuari
       void carregar();
     } catch (e) {
       const dados = e instanceof ErroApi && e.status === 409 ? (e.dados as { mudancas?: MudancaApp[]; itens?: { codigo: string; quantidade: number; precoCentavos: number }[] } | null) : null;
+      const novaTaxa = e instanceof ErroApi && e.status === 409 ? (e.dados as { taxaCentavos?: number } | null)?.taxaCentavos : undefined;
+      if (typeof novaTaxa === 'number' && cotacaoValida) setCotacao({ chave: chaveCotacao, valor: { ...cotacaoValida, modalidades: cotacaoValida.modalidades.map((m) => (m.modalidade === c.modalidade ? { ...m, precoCentavos: novaTaxa } : m)) } });
       if (dados?.itens) {
         setRascunho((r) => ({ ...r, itens: carrinhoConferido(r.itens, dados.itens!) }));
         setMudancas((dados.mudancas ?? []).map(textoDaMudanca));
@@ -268,7 +305,7 @@ export function TelaVenda({ api, usuario, servidor, aoSair }: { api: Api; usuari
         <Text style={estilos.secao}>Entrega</Text>
         <View style={estilos.chips}>
           {catalogo.modalidades.map((m) => (
-            <Chip key={m.modalidade} rotulo={`${TITULO_MODALIDADE[m.modalidade]}${m.precoCentavos ? ` · ${formatarCentavos(m.precoCentavos)}` : ''}`} ativo={c.modalidade === m.modalidade} aoTocar={() => mudarCliente({ modalidade: m.modalidade })} />
+            <Chip key={m.modalidade} rotulo={`${TITULO_MODALIDADE[m.modalidade]}${precoDe(m.modalidade) === null ? ' · pelo endereço' : precoDe(m.modalidade) ? ` · ${formatarCentavos(precoDe(m.modalidade)!)}` : ''}`} ativo={c.modalidade === m.modalidade} aoTocar={() => mudarCliente({ modalidade: m.modalidade })} />
           ))}
         </View>
         {catalogo.modalidades.length === 0 ? <Alerta tipo="aviso">Nenhuma forma de entrega disponível agora.</Alerta> : null}
@@ -317,7 +354,8 @@ export function TelaVenda({ api, usuario, servidor, aoSair }: { api: Api; usuari
 
         <View style={estilos.cartao}>
           <Linha rotulo="Produtos" valor={formatarCentavos(subtotal)} />
-          <Linha rotulo="Entrega" valor={formatarCentavos(taxa)} />
+          <Linha rotulo="Entrega" valor={taxaCalculada === null ? (cotando ? 'Calculando…' : 'Pelo endereço') : formatarCentavos(taxa)} />
+          {falhouCotacao && taxaCalculada === null && !cotando ? <Text accessibilityRole="link" style={estilos.link} onPress={() => setTentativa((n) => n + 1)}>Não deu para calcular a taxa. Tentar de novo</Text> : null}
           {desconto > 0 ? <Linha rotulo="Desconto" valor={`-${formatarCentavos(desconto)}`} /> : null}
           <Linha rotulo="Total" valor={formatarCentavos(total)} forte />
           {catalogo.pedidoMinimoCentavos && subtotal < catalogo.pedidoMinimoCentavos ? <Text style={[estilos.detalhe, { color: cores.aviso }]}>O pedido mínimo é {formatarCentavos(catalogo.pedidoMinimoCentavos)}.</Text> : null}

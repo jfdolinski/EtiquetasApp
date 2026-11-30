@@ -56,9 +56,10 @@ function montar(extra: Record<string, unknown> = {}, empresa: Record<string, unk
     $transaction: jest.fn(async (f: (t: typeof tx) => Promise<unknown>) => f(tx)),
   };
   const auditoria = { registrar: jest.fn() };
+  const chamadas = { taxaAteOCliente: jest.fn(async () => ({ medida: 'ENDERECO', metros: 7000, taxaCentavos: 1000 } as { medida: string; metros: number | null; taxaCentavos: number | null })) };
   const ceps = { consultar: jest.fn(async () => ({ cep: '01001000', rua: 'Praça da Sé', bairro: 'Sé', cidade: 'São Paulo', uf: 'SP' })) };
-  const s = new LojaService(prisma as unknown as PrismaService, auditoria as unknown as AuditoriaService, ceps as unknown as CepService, { doPedido: async () => null } as never);
-  return { s, prisma, tx, auditoria, ceps };
+  const s = new LojaService(prisma as unknown as PrismaService, auditoria as unknown as AuditoriaService, ceps as unknown as CepService, { doPedido: async () => null } as never, chamadas as never);
+  return { s, prisma, tx, auditoria, ceps, chamadas };
 }
 
 const ENDERECO = { cep: '01001-000', rua: 'Praça da Sé', numero: '10', semNumero: false, complemento: '', bairro: 'Sé', cidade: 'São Paulo', uf: 'sp', extra: 'x' };
@@ -154,6 +155,44 @@ describe('enviar o pedido', () => {
     const e = await s.criar(CODIGO, PEDIDO as never, 'ip', AGORA).catch((x) => x);
     expect(e).toBeInstanceOf(HttpException);
     expect((e as HttpException).getStatus()).toBe(429);
+  });
+});
+
+describe('taxa pela distância', () => {
+  const COM_DISTANCIA = { ...CONFIG, taxaPorDistancia: { ativa: true, semPontoCentavos: 900 } };
+  it('sem a opção, nem procura: vale a taxa fixa', async () => {
+    const { s, tx, chamadas } = montar();
+    await s.criar(CODIGO, PEDIDO as never, 'ip', AGORA);
+    expect(chamadas.taxaAteOCliente).not.toHaveBeenCalled();
+    expect(tx.pedido.create.mock.calls[0][0]).toMatchObject({ data: { taxaCentavos: 500 } });
+  });
+  it('com a opção: distância + acréscimo da modalidade; cotação para cada forma de entrega; retirada fica fixa', async () => {
+    const { s, tx } = montar({ config: COM_DISTANCIA });
+    expect((await s.catalogo(CODIGO, AGORA)).taxaPorDistancia).toBe(true);
+    const cot = await s.cotacao(CODIGO, ENDERECO as never, AGORA);
+    expect(cot).toMatchObject({ medida: 'ENDERECO', metros: 7000 });
+    expect(Object.fromEntries(cot.modalidades.map((m) => [m.modalidade, m.precoCentavos]))).toEqual({ ENTREGA: 1500, AGENDADA: 1300, EXPRESSA: 2500, RETIRADA: 0 });
+    await s.criar(CODIGO, { ...PEDIDO, taxaVistaCentavos: 1500 } as never, 'ip', AGORA);
+    expect(tx.pedido.create.mock.calls[0][0]).toMatchObject({ data: { taxaCentavos: 1500, totalCentavos: 2 * 2490 + 1500 } });
+  });
+  it('a taxa mudou desde a cotação: 409 com a nova, sem gravar; troco confere com a taxa da distância', async () => {
+    const { s, tx } = montar({ config: COM_DISTANCIA });
+    const erro = await s.criar(CODIGO, { ...PEDIDO, taxaVistaCentavos: 1200 } as never, 'ip', AGORA).catch((e: unknown) => e);
+    expect(erro).toBeInstanceOf(ConflictException);
+    expect((erro as ConflictException).getResponse()).toMatchObject({ taxaCentavos: 1500 });
+    expect(tx.pedido.create).not.toHaveBeenCalled();
+    await expect(s.criar(CODIGO, { ...PEDIDO, taxaVistaCentavos: 1500, trocoParaCentavos: 2 * 2490 + 1000 } as never, 'ip', AGORA)).rejects.toThrow(/troco/);
+    // Página aberta antes da mudança (sem a taxa vista): recusa, para o total não ser surpresa.
+    await expect(s.criar(CODIGO, PEDIDO as never, 'ip', AGORA)).rejects.toThrow(/Atualize a página/);
+    // Retirada não depende do endereço.
+    await s.criar(CODIGO, { ...PEDIDO, modalidade: 'RETIRADA', endereco: null, trocoParaCentavos: null } as never, 'ip', AGORA);
+    expect(tx.pedido.create).toHaveBeenCalledTimes(1);
+  });
+  it('sem dar para medir: taxa de quando não mede + acréscimo', async () => {
+    const { s, tx, chamadas } = montar({ config: COM_DISTANCIA });
+    chamadas.taxaAteOCliente.mockResolvedValue({ medida: 'SEM_PONTO', metros: null, taxaCentavos: null });
+    await s.criar(CODIGO, { ...PEDIDO, taxaVistaCentavos: 1400 } as never, 'ip', AGORA);
+    expect(tx.pedido.create.mock.calls[0][0]).toMatchObject({ data: { taxaCentavos: 1400 } });
   });
 });
 

@@ -37,6 +37,9 @@ import {
   type PedidoResumo,
   type SituacaoPedido,
   type VendaCriada,
+  cobraPorDistancia,
+  problemaNoEndereco,
+  type CotacaoEntrega,
 } from '@etiquetas/shared';
 import { EmpresaAtual, PermitidoNoApp, RequerPermissao, UsuarioAtual } from '../auth/decorators';
 import type { UsuarioRequisicao } from '../auth/usuario-requisicao';
@@ -46,7 +49,7 @@ import { cifrar, sha256 } from '../cripto';
 import { PrismaService } from '../prisma/prisma.service';
 import { CepService } from './cep';
 import { ChamadasService } from '../entregas/chamadas';
-import { catalogoComReservas, enderecoLimpo, momento, recusaPorMudanca } from './loja';
+import { catalogoComReservas, cotarEntrega, enderecoLimpo, momento, recusaPorMudanca, taxaDoPedido } from './loja';
 
 class NovaVendaDto implements NovaVenda {
   @IsArray()
@@ -86,6 +89,15 @@ class NovaVendaDto implements NovaVenda {
   @IsOptional()
   @IsInt({ message: 'Desconto inválido.' })
   descontoCentavos: number;
+
+  @IsOptional()
+  @IsInt()
+  taxaVistaCentavos?: number;
+}
+
+class CotacaoVendaDto {
+  @IsObject()
+  endereco: EnderecoPedido;
 }
 
 const SELECAO = {
@@ -137,6 +149,7 @@ export class VendasService {
       aberta,
       hoje,
       modalidades: permitidas.map((m) => ({ modalidade: m, precoCentavos: cfg.modalidades[m].precoCentavos })),
+      ...(permitidas.some((m) => cobraPorDistancia(cfg.taxaPorDistancia, m)) ? { taxaPorDistancia: true } : {}),
       enderecoRetirada: permitidas.includes('RETIRADA') ? cfg.enderecoRetirada : null,
       faixas: permitidas.includes('AGENDADA') ? ctx.faixas : [],
       pedidoMinimoCentavos: ctx.pedidoMinimoCentavos,
@@ -151,6 +164,16 @@ export class VendasService {
     const normalizado = normalizarCep(cep);
     if (!normalizado) throw new BadRequestException('CEP inválido.');
     return this.ceps.consultar(normalizado);
+  }
+
+  /** A taxa de cada forma de entrega para o endereço do cliente (pela distância, quando a loja cobra assim). */
+  async cotacao(empresaId: string, endereco: EnderecoPedido, agora = new Date()): Promise<CotacaoEntrega> {
+    const { cfg, ctx } = await this.loja(empresaId, agora);
+    const limpo = enderecoLimpo(endereco);
+    const problema = problemaNoEndereco(limpo);
+    if (problema) throw new BadRequestException(problema);
+    const permitidas = modalidadesPermitidas(cfg.modalidades, ctx.aberta).filter((m) => m !== 'AGENDADA' || ctx.faixas.length > 0);
+    return cotarEntrega(this.chamadas, empresaId, cfg, permitidas, limpo);
   }
 
   async criar(empresaId: string, dto: NovaVendaDto, usuario: UsuarioRequisicao, agora = new Date()): Promise<VendaCriada> {
@@ -174,10 +197,10 @@ export class VendasService {
       observacao: dto.observacao ?? '',
       descontoCentavos: dto.descontoCentavos ?? 0,
     };
-    const problema = problemaNaVenda(venda, itens, ctx, vendas);
+    const taxa = await taxaDoPedido(this.chamadas, empresaId, cfg, venda, 'Esta loja cobra a entrega pela distância: atualize o aplicativo para ver a taxa antes de lançar a venda.');
+    const problema = problemaNaVenda(venda, itens, { ...ctx, taxaCentavos: taxa }, vendas);
     if (problema) throw new BadRequestException(problema);
 
-    const taxa = cfg.modalidades[venda.modalidade].precoCentavos;
     const troco = venda.pagamento === 'DINHEIRO' ? venda.trocoParaCentavos : null;
     const totais = totaisDoPedido(itens, taxa, troco, venda.descontoCentavos);
     const vendedor = await this.prisma.usuario.findUnique({ where: { id: usuario.id }, select: { nome: true } });
@@ -273,6 +296,14 @@ export class VendasController {
   @Throttle({ default: { limit: 30, ttl: 60_000 } })
   cep(@Param('cep') cep: string) {
     return this.vendas.cep(cep);
+  }
+
+  @Post('entrega')
+  @PermitidoNoApp()
+  @RequerPermissao('pedido.vender')
+  @Throttle({ default: { limit: 30, ttl: 60_000 } })
+  cotacao(@EmpresaAtual() empresaId: string, @Body() dto: CotacaoVendaDto) {
+    return this.vendas.cotacao(empresaId, dto.endereco);
   }
 
   @Post()

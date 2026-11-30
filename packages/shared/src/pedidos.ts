@@ -25,6 +25,39 @@ export interface ModalidadeConfig {
   precoCentavos: number;
 }
 
+/**
+ * Taxa pela distância: a mesma taxa de entrega das chamadas (aba Taxas de entrega, tipo Entrega:
+ * faixas de km ou base + km, adicionais e mínimo), da base de Entregas até o cliente. O valor fixo de
+ * cada modalidade vira acréscimo. Sem dar para medir (sem base, endereço não achado no mapa), vale
+ * `semPontoCentavos` + o acréscimo.
+ */
+export interface TaxaPorDistancia {
+  ativa: boolean;
+  semPontoCentavos: number;
+}
+
+export const TAXA_POR_DISTANCIA_PADRAO: TaxaPorDistancia = { ativa: false, semPontoCentavos: 0 };
+
+export const cobraPorDistancia = (t: TaxaPorDistancia | null | undefined, m: ModalidadeEntrega) => !!t?.ativa && m !== 'RETIRADA';
+
+/** Taxa da modalidade: fixa, ou pela distância (nula = não deu para medir) + o valor fixo como acréscimo. */
+export function taxaDaModalidade(modalidades: Record<ModalidadeEntrega, ModalidadeConfig>, t: TaxaPorDistancia | null | undefined, m: ModalidadeEntrega, distanciaCentavos: number | null): number {
+  const fixo = modalidades[m]?.precoCentavos ?? 0;
+  if (!cobraPorDistancia(t, m)) return fixo;
+  return (distanciaCentavos ?? t!.semPontoCentavos) + fixo;
+}
+
+/** Como a taxa foi medida: pela localização do celular, pelo endereço no mapa ou sem medir. */
+export type MedidaDaTaxa = 'LOCALIZACAO' | 'ENDERECO' | 'SEM_PONTO';
+
+/** O que a loja (e o app do vendedor) recebe ao informar o endereço. */
+export interface CotacaoEntrega {
+  medida: MedidaDaTaxa;
+  /** Distância da base ao cliente; nula sem medir. */
+  metros: number | null;
+  modalidades: { modalidade: ModalidadeEntrega; precoCentavos: number }[];
+}
+
 export const FORMAS_PAGAMENTO = ['PIX', 'CARTAO', 'DINHEIRO'] as const;
 export type FormaPagamento = (typeof FORMAS_PAGAMENTO)[number];
 
@@ -126,6 +159,8 @@ export interface ConfigPedidos extends ColunasCatalogo {
   /** Só os produtos contam (sem a entrega). Nulo: sem mínimo. */
   pedidoMinimoCentavos: number | null;
   modalidades: Record<ModalidadeEntrega, ModalidadeConfig>;
+  /** Sem o campo: taxa fixa por modalidade, como antes. */
+  taxaPorDistancia?: TaxaPorDistancia;
   /** Aparece no alto do catálogo, como "Pedidos até as 17h saem no mesmo dia". */
   mensagem: string;
   /** Para quem escolhe retirar. */
@@ -248,6 +283,7 @@ export function problemaNaConfigPedidos(c: ConfigPedidos): string | null {
     if (!x || typeof x.ativa !== 'boolean' || !valorValido(x.precoCentavos)) return `${ROTULO_MODALIDADE[m].titulo}: preço inválido.`;
   }
   if (!MODALIDADES_ENTREGA.some((m) => c.modalidades[m].ativa)) return 'Escolha ao menos uma forma de entrega.';
+  if (c.taxaPorDistancia !== undefined && (typeof c.taxaPorDistancia?.ativa !== 'boolean' || !valorValido(c.taxaPorDistancia.semPontoCentavos))) return 'Taxa quando não der para medir a distância inválida.';
   if (c.modalidades.RETIRADA.ativa && !c.enderecoRetirada?.trim()) return 'Informe o endereço para quem vai retirar no local.';
   if (c.whatsappLoja && !telefoneDaLoja(c.whatsappLoja)) return 'Informe o WhatsApp da loja com DDD, como (11) 98765-4321.';
   if (c.localRetirada && !pontoValido(c.localRetirada)) return 'As coordenadas do local de retirada estão erradas.';
@@ -762,6 +798,8 @@ export interface NovoPedido {
   observacao: string;
   /** CPF ou CNPJ para a nota fiscal (opcional; só quando a loja emite NFS-e). */
   documento?: string | null;
+  /** Taxa pela distância que o cliente viu; diferente da de agora = 409 para ele conferir (sem o campo, não confere). */
+  taxaVistaCentavos?: number;
 }
 
 /** O que o servidor sabe na hora de conferir. */
@@ -770,6 +808,8 @@ export interface ContextoPedido {
   aberta: boolean;
   faixas: FaixaAgendamento[];
   pedidoMinimoCentavos: number | null;
+  /** A taxa da modalidade escolhida já calculada (pela distância); sem ela, a fixa. */
+  taxaCentavos?: number;
 }
 
 export interface TotaisPedido {
@@ -815,7 +855,7 @@ export function problemaNoPedido(p: NovoPedido, itens: ItemConferido[], ctx: Con
   if (falta > 0) return `Faltam ${formatarCentavos(falta)} para o pedido mínimo de ${formatarCentavos(ctx.pedidoMinimoCentavos!)}.`;
   if (p.pagamento === 'DINHEIRO' && p.trocoParaCentavos !== null && p.trocoParaCentavos !== undefined) {
     if (!Number.isInteger(p.trocoParaCentavos) || p.trocoParaCentavos > LIMITES_PEDIDOS.valorMaximoCentavos) return 'Valor do troco inválido.';
-    const total = subtotalDe(itens) + ctx.modalidades[p.modalidade].precoCentavos;
+    const total = subtotalDe(itens) + (ctx.taxaCentavos ?? ctx.modalidades[p.modalidade].precoCentavos);
     if (p.trocoParaCentavos < total) return `O troco precisa ser para um valor igual ou maior que o total, ${formatarCentavos(total)}.`;
   }
   return null;
@@ -834,6 +874,8 @@ export interface CatalogoPublico {
   /** Hoje no fuso do sistema, para escrever "Hoje" e "Amanhã" nas faixas. */
   hoje: string;
   modalidades: { modalidade: ModalidadeEntrega; precoCentavos: number }[];
+  /** A taxa da entrega depende do endereço: pedir a cotação ao informar o endereço (sem o campo = fixa). */
+  taxaPorDistancia?: boolean;
   enderecoRetirada: string | null;
   localRetirada: PontoNoMapa | null;
   /** Só dígitos, com DDD; nulo sem WhatsApp configurado. */
@@ -982,6 +1024,8 @@ export interface CatalogoVenda {
   aberta: boolean;
   hoje: string;
   modalidades: { modalidade: ModalidadeEntrega; precoCentavos: number }[];
+  /** A taxa da entrega depende do endereço: pedir a cotação ao informar o endereço (sem o campo = fixa). */
+  taxaPorDistancia?: boolean;
   enderecoRetirada: string | null;
   faixas: FaixaAgendamento[];
   /** Nulo quando o vendedor não precisa respeitar o mínimo. */
@@ -1018,7 +1062,7 @@ export function problemaNaVenda(p: NovaVenda, itens: ItemConferido[], ctx: Conte
   if (d > maximo) return maximo === 0 ? 'Esta loja não permite desconto do vendedor.' : `O desconto pode ser de até ${formatarCentavos(maximo)} (${v.descontoMaximoPercentual}% dos produtos).`;
   if (p.pagamento === 'DINHEIRO' && p.trocoParaCentavos !== null && p.trocoParaCentavos !== undefined) {
     if (!Number.isInteger(p.trocoParaCentavos) || p.trocoParaCentavos > LIMITES_PEDIDOS.valorMaximoCentavos) return 'Valor do troco inválido.';
-    const total = Math.max(0, subtotal + ctx.modalidades[p.modalidade].precoCentavos - d);
+    const total = Math.max(0, subtotal + (ctx.taxaCentavos ?? ctx.modalidades[p.modalidade].precoCentavos) - d);
     if (p.trocoParaCentavos < total) return `O troco precisa ser para um valor igual ou maior que o total, ${formatarCentavos(total)}.`;
   }
   return null;
