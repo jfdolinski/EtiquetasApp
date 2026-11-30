@@ -94,7 +94,7 @@ extra, turno, bônus e desconto: em reais, no fechamento
 Exemplo: taxa de R$ 10,00 com o entregador a 90 % e um bloco de espera de R$ 2,00 → R$ 9,00 + R$ 2,00 = **R$ 11,00**. A 50 %, sem espera: R$ 5,00.
 
 - A parte do entregador é **uma por tipo de serviço** (0 a 100 %, inteiro; tabela sem o campo = 100 %, como antes). A taxa e o percentual ficam gravados na chamada ao abrir (`taxa_centavos`, `percentual_entregador`): mudar a tabela não muda chamada já aberta. As chamadas de antes da mudança ficaram com 100 % e a taxa igual ao valor sem espera e volta.
-- `valor_centavos` continua sendo **o que o entregador recebe** (fechamento, extrato, ganhos, PDF, relatório e app usam ele). O entregador vê só esse valor; a empresa vê também a taxa e o percentual na prévia, no detalhe da chamada, no Financeiro, no relatório (taxas das concluídas, e a coluna no CSV) e na API de integração (`taxaCentavos`). O PDF do pagamento, que o entregador também baixa, mostra só o valor pago.
+- `valor_centavos` continua sendo **o que o entregador recebe** (fechamento, extrato, ganhos, PDF, relatório e app usam ele). O entregador vê só esse valor; a empresa vê também a taxa e o percentual na prévia, no detalhe da chamada, no Financeiro, no relatório (taxas das concluídas, e a coluna no CSV) e na API de integração (`taxaCentavos`). No PDF do pagamento, a cópia da empresa traz a taxa e o percentual em cada chamada; a do entregador, só o valor pago.
 
 - Tudo em **centavos**, regras puras no shared (`shared/entregas.ts`), testadas.
 - O valor mostrado na oferta é a parte do entregador. Só a espera e a devolução por ocorrência podem somar depois, e cada uma aparece separada no extrato.
