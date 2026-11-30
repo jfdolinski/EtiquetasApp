@@ -28,6 +28,7 @@ import {
   romaneioParaFarmaerp,
   formatarCnpj,
   urlDoWebhookFarmaerp,
+  erroDeRedirecionamentoFarmaerp,
   vendaDaEntrega,
   type ConfigFarmaerp,
   type EntregaFarmaerp,
@@ -451,8 +452,11 @@ export class FarmaerpService implements OnApplicationBootstrap, OnModuleDestroy 
     if (!i.chaveCifrada || !apiUrl || !i.filialId) erro = 'A loja não tem mais chave ou endereço do FarmaERP.';
     else {
       try {
-        status = await this.postar(urlDoWebhookFarmaerp(apiUrl, i.filialId), e.corpo, decifrar(i.chaveCifrada, config().chaveCriptografia));
-        if (status < 200 || status >= 300) erro = `O FarmaERP respondeu ${status}.`;
+        const url = urlDoWebhookFarmaerp(apiUrl, i.filialId);
+        const r = await this.postar(url, e.corpo, decifrar(i.chaveCifrada, config().chaveCriptografia));
+        status = r.status;
+        if (status >= 300 && status < 400) erro = erroDeRedirecionamentoFarmaerp(status, r.destino, url);
+        else if (status < 200 || status >= 300) erro = `O FarmaERP respondeu ${status}.`;
       } catch (x) {
         erro = (x as Error).message.slice(0, 300);
       }
@@ -467,7 +471,7 @@ export class FarmaerpService implements OnApplicationBootstrap, OnModuleDestroy 
   }
 
   /** Só HTTPS público (o DNS não pode cair em rede interna), sem seguir redirecionamento, 10 s. */
-  private async postar(url: string, corpo: string, chave: string): Promise<number> {
+  private async postar(url: string, corpo: string, chave: string): Promise<{ status: number; destino: string | null }> {
     await conferirDestinoFarmaerp(url);
     const momento = Math.floor(Date.now() / 1000);
     const r = await fetch(url, {
@@ -478,6 +482,6 @@ export class FarmaerpService implements OnApplicationBootstrap, OnModuleDestroy 
       body: corpo,
     });
     await r.arrayBuffer().catch(() => undefined);
-    return r.status;
+    return { status: r.status, destino: r.headers.get('location') };
   }
 }

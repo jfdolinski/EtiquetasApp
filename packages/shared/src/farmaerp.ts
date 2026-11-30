@@ -509,6 +509,24 @@ export function erroDosProdutosFarmaerp(status: number, code: string | null = nu
   return `O FarmaERP respondeu ${status}${c} ao pedir a lista de produtos.`;
 }
 
+/**
+ * O endereço configurado manda para outro lugar (3xx). O Flow não segue redirecionamento, então diz
+ * para onde ia: quase sempre é o endereço do site do FarmaERP (que manda para o login) no lugar do da API.
+ */
+export function erroDeRedirecionamentoFarmaerp(status: number, destino: string | null, base: string): string {
+  let para = '';
+  try {
+    if (destino) {
+      const u = new URL(destino, base);
+      para = ` para ${u.host}${u.pathname === '/' ? '' : u.pathname}`.slice(0, 160);
+    }
+  } catch {
+    // Location inválido: fica sem o destino.
+  }
+  const login = /login|signin|entrar/i.test(destino ?? '');
+  return `O endereço da API do FarmaERP redireciona${para} (${status})${login ? ', a tela de login do site' : ''}: confira se é o endereço da API, e não o do site, em Entregas › Integração ou em FARMAERP_API_URL no servidor.`;
+}
+
 /** Aba das lojas para quem vem sem categoria, quando os outros têm. */
 export const CATEGORIA_GERAL_FARMAERP = 'Outros';
 

@@ -528,6 +528,9 @@ test('Pedidos: a lista do FarmaERP é a fotografia da loja; falha mantém a ante
     // Assinatura recusada e filial desconhecida: a frase de cada um, e a lista continua.
     resposta = { status: 401, corpo: { code: 'FA674' } };
     expect((await atualizar()).j.erro).toMatch(/recusou a assinatura do Flow \(FA674\)/);
+    // Endereço do site no lugar do da API: o Flow não segue o redirecionamento e explica.
+    resposta = { status: 307, corpo: {} };
+    expect((await atualizar()).j.erro).toMatch(/^O endereço da API do FarmaERP redireciona \(307\): confira se é o endereço da API/);
     resposta = { status: 404, corpo: { code: 'FA006' } };
     expect((await atualizar()).j.erro).toMatch(/não conhece esta filial \(FA006\)/);
     expect((await codigos()).map((i) => i.codigo)).toEqual(['1']);

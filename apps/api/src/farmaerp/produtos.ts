@@ -1,6 +1,7 @@
 import { Injectable, Logger } from '@nestjs/common';
 import {
   comCategoriaGeral,
+  erroDeRedirecionamentoFarmaerp,
   erroDosProdutosFarmaerp,
   MAX_PAGINAS_PRODUTOS_FARMAERP,
   paginaDeProdutosFarmaerp,
@@ -83,6 +84,10 @@ export class ProdutosFarmaerpService {
         });
       } catch (e) {
         throw new Error((e as Error).name === 'TimeoutError' ? 'O FarmaERP demorou demais para mandar a lista de produtos.' : `Não consegui falar com o FarmaERP: ${(e as Error).message}`.slice(0, 300));
+      }
+      if (r.status >= 300 && r.status < 400) {
+        await r.arrayBuffer().catch(() => undefined);
+        throw new Error(erroDeRedirecionamentoFarmaerp(r.status, r.headers.get('location'), url));
       }
       if (r.status !== 200) {
         // O corpo do erro só traz `{ "code": "FA..." }`.

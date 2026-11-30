@@ -13,7 +13,7 @@ import {
   statusParaFarmaerp,
   urlDoWebhookFarmaerp,
   vendaDaEntrega,
-  type EntregaFarmaerp, problemaNoCnpjFarmaerp, lerAvisoDoFarmaerp , paginaDeProdutosFarmaerp, erroDosProdutosFarmaerp, urlDosProdutosFarmaerp, problemaNoAndamentoFarmaerp, problemaNaTaxaFarmaerp, comCategoriaGeral, vendaDaEntrega, observacaoDaEntrega, problemaNaEntregaFarmaerp, textoDoPagamentoFarmaerp, agendamentoDaVenda, romaneioParaFarmaerp, estadoDoAviso } from './farmaerp';
+  type EntregaFarmaerp, problemaNoCnpjFarmaerp, lerAvisoDoFarmaerp , paginaDeProdutosFarmaerp, erroDosProdutosFarmaerp, urlDosProdutosFarmaerp, problemaNoAndamentoFarmaerp, problemaNaTaxaFarmaerp, comCategoriaGeral, vendaDaEntrega, observacaoDaEntrega, problemaNaEntregaFarmaerp, textoDoPagamentoFarmaerp, agendamentoDaVenda, romaneioParaFarmaerp, estadoDoAviso, erroDeRedirecionamentoFarmaerp } from './farmaerp';
 
 const entrega = (e: Partial<EntregaFarmaerp> = {}): EntregaFarmaerp => ({
   id: '0195f3a0-0000-7000-8000-000000000001',
@@ -293,5 +293,14 @@ describe('versão 2: criação da entrega e romaneio', () => {
     expect(estadoDoAviso('assigned', { code: 'C-12' })).toBe('assigned|C-12|');
     expect(estadoDoAviso('accepted', { code: 'C-12', driver: 'Carlos' })).not.toBe(estadoDoAviso('accepted', { code: 'C-12', driver: 'Ana' }));
     expect(estadoDoAviso('cancelled', null)).toBe('cancelled');
+  });
+});
+
+describe('endereço que redireciona', () => {
+  it('diz para onde ia e aponta o site no lugar da API', () => {
+    const m = erroDeRedirecionamentoFarmaerp(307, 'https://farma-web.exemplo.com.br/login?next=%2Fintegrations', 'https://farma-web.exemplo.com.br/integrations/flow/branches/x/products');
+    expect(m).toBe('O endereço da API do FarmaERP redireciona para farma-web.exemplo.com.br/login (307), a tela de login do site: confira se é o endereço da API, e não o do site, em Entregas › Integração ou em FARMAERP_API_URL no servidor.');
+    expect(erroDeRedirecionamentoFarmaerp(301, '/novo', 'https://api.exemplo.com.br/x')).toMatch(/redireciona para api\.exemplo\.com\.br\/novo \(301\): confira/);
+    expect(erroDeRedirecionamentoFarmaerp(302, null, 'https://api.exemplo.com.br/x')).toMatch(/^O endereço da API do FarmaERP redireciona \(302\): confira/);
   });
 });
