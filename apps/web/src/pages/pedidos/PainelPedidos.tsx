@@ -223,7 +223,7 @@ function DetalhePedido({ id }: { id: string }) {
       )}
       {p.situacao === 'CONCLUIDO' && podeGerenciar && <Botao variante="secundario" onClick={() => setFolha(true)}>Folha de lançamento</Botao>}
       {p.aguardandoCliente && <p className="text-xs text-amber-700">A próxima etapa espera a resposta do cliente à alteração.</p>}
-      {!p.noCaixa && <EntregaDoPedido p={p} />}
+      <EntregaDoPedido p={p} />
       <NotaDoPedido pedidoId={p.id} concluido={p.situacao === 'CONCLUIDO'} />
 
       {p.proposta && (

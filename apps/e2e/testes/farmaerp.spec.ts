@@ -638,19 +638,27 @@ test('Pedidos no caixa do FarmaERP: o caixa aceita, troca e conclui; a loja só 
   const antigo = await novoPedido(loja, emp.id);
   expect((await erp('/orders?status=pending', { chave })).status).toBe(200);
   await new Promise((r) => setTimeout(r, 50));
-  const p1 = await novoPedido(loja, emp.id);
-  const p2 = await novoPedido(loja, emp.id);
+  const meio = await novoPedido(loja, emp.id);
   const obter = async (id: string) => (await pedir('GET', `/pedidos/${id}`, { token: emp.adminToken })).j;
   const andamento = (numero: number, corpo: unknown) => erp(`/orders/${numero}/status`, { chave, metodo: 'POST', corpo });
   const agora = () => new Date().toISOString();
+  const desde = async () => (await sql(`SELECT pedidos_andamento_desde FROM integracoes_farmaerp WHERE empresa_id = $1`, [emp.id]))[0].pedidos_andamento_desde;
 
-  // Enquanto o caixa não manda andamento, a loja trata os pedidos como sempre.
-  expect((await obter(p1.id)).noCaixa).toBe(false);
+  // Enquanto o caixa não manda andamento, a loja trata os pedidos como sempre; corpo errado não liga nada.
+  expect((await obter(meio.id)).noCaixa).toBe(false);
+  expect(await andamento(meio.numero, { status: 'sold', at: agora() })).toEqual({ status: 422, j: { code: 'INVALID_STATUS' } });
+  expect(await desde()).toBeNull();
+  // O primeiro andamento liga o modo, mas o pedido que já estava no meio do caminho segue com a loja.
+  expect((await andamento(meio.numero, { status: 'accepted', at: agora() })).status).toBe(200);
+  expect(await desde()).not.toBeNull();
+  expect(await obter(meio.id)).toMatchObject({ situacao: 'EM_SEPARACAO', noCaixa: false });
+  await new Promise((r) => setTimeout(r, 50));
+  const p1 = await novoPedido(loja, emp.id);
+  const p2 = await novoPedido(loja, emp.id);
   expect((await erp(`/orders/${p1.numero}/ack`, { chave, metodo: 'POST', corpo: { quote_code: 'F000200', result: 'created' } })).status).toBe(200);
   expect((await erp(`/orders/${p2.numero}/ack`, { chave, metodo: 'POST', corpo: { quote_code: null, result: 'rejected' } })).status).toBe(200);
 
   // Fora do formato e pedido que não desceu.
-  expect(await andamento(p1.numero, { status: 'sold', at: agora() })).toEqual({ status: 422, j: { code: 'INVALID_STATUS' } });
   expect(await andamento(p1.numero, { status: 'accepted', at: agora(), items: [{ name: 'Sem código', quantity: '1', unit_price: '1.00' }] })).toEqual({ status: 422, j: { code: 'INVALID_ITEMS' } });
   expect(await andamento(antigo.numero, { status: 'accepted', at: agora() })).toEqual({ status: 404, j: { code: 'NOT_FOUND' } });
   expect(await andamento(999999, { status: 'accepted', at: agora() })).toEqual({ status: 404, j: { code: 'NOT_FOUND' } });

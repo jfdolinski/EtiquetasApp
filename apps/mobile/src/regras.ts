@@ -239,6 +239,9 @@ export function impressoraDoModelo(escolhida: string | null, padrao: string | nu
 // Pedidos: cópias de packages/shared/src/pedidos.ts e pedidos-painel.ts (o app só importa tipos de lá).
 
 export type SituacaoPedidoApp = 'NOVO' | 'EM_SEPARACAO' | 'PRONTO' | 'CONCLUIDO' | 'CANCELADO';
+
+/** Cópia de packages/shared/src/farmaerp.ts: pedido tratado no caixa do FarmaERP. */
+export const MENSAGEM_PEDIDO_NO_CAIXA = 'Este pedido é tratado no caixa do FarmaERP: aceite, troca e cancelamento são feitos lá, e o cliente acompanha o andamento pelo link.';
 export type ModalidadeApp = 'ENTREGA' | 'AGENDADA' | 'EXPRESSA' | 'RETIRADA';
 
 export const TITULO_MODALIDADE: Record<ModalidadeApp, string> = { ENTREGA: 'Entrega', AGENDADA: 'Entrega agendada', EXPRESSA: 'Entrega expressa', RETIRADA: 'Retirar no local' };

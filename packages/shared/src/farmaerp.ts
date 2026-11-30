@@ -580,8 +580,8 @@ export function problemaNaTaxaFarmaerp(c: unknown): string | null {
 // Andamento do pedido (FarmaERP → Flow) -------------------------------------------------------
 
 /**
- * Pedido tratado no caixa do FarmaERP: desceu para lá (criado depois da primeira busca) e a filial já
- * manda o andamento (`desde` só existe depois da primeira chamada de `POST /orders/{id}/status`).
+ * Pedido tratado no caixa do FarmaERP: criado depois de a filial mandar o primeiro andamento
+ * (`desde` = primeira chamada válida de `POST /orders/{id}/status`, sempre depois da primeira busca).
  * Recusado pelo FarmaERP não tem orçamento no caixa: segue com a loja.
  */
 export function pedidoNoCaixaFarmaerp(desde: Date | string | null, p: { criadoEm: Date | string; erpResultado: string | null }): boolean {

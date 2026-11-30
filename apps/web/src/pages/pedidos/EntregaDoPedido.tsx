@@ -17,7 +17,7 @@ import { useAuth } from '../../auth';
 import { Alerta, Botao } from '../../components/ui';
 import { NovaChamadaModal } from '../entregas/Chamadas';
 
-type Pedido = { id: string; situacao: SituacaoPedido; modalidade: ModalidadeEntrega; endereco: EnderecoPedido | null };
+type Pedido = { id: string; situacao: SituacaoPedido; modalidade: ModalidadeEntrega; endereco: EnderecoPedido | null; noCaixa?: boolean };
 
 /** No pedido com entrega: chamar um entregador do módulo Entregas e ver as chamadas dele. */
 export function EntregaDoPedido({ p }: { p: Pedido }) {
@@ -35,7 +35,8 @@ export function EntregaDoPedido({ p }: { p: Pedido }) {
   });
   if (!ve) return null;
   const ativa = chamadas.data?.find((c) => !SITUACOES_FINAIS.includes(c.situacao));
-  const podeChamar = pode('entrega.gerenciar') && pedidoPodeChamarEntregador(p) && !ativa;
+  // Pedido do caixa do FarmaERP: a entrega vem de lá (Pedidos do ERP).
+  const podeChamar = pode('entrega.gerenciar') && !p.noCaixa && pedidoPodeChamarEntregador(p) && !ativa;
   if (!chamadas.data?.length && !podeChamar) return null;
 
   return (

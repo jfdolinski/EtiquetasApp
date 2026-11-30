@@ -340,13 +340,13 @@ export class FarmaerpService implements OnApplicationBootstrap, OnModuleDestroy 
 
   /**
    * O caixa do FarmaERP manda o andamento do pedido (aceite, pronto, concluído, cancelado) e, se trocou
-   * produtos ou valores, os itens e valores de agora. A primeira chamada liga o "só acompanhar" da loja
-   * (`pedidosAndamentoDesde`). Aviso repetido, atrasado ou de pedido já terminado responde 200 sem mexer.
+   * produtos ou valores, os itens e valores de agora. A primeira chamada válida liga o "só acompanhar" da
+   * loja para os pedidos criados daí em diante (`pedidosAndamentoDesde`); os de antes também recebem o andamento. Aviso repetido, atrasado ou de pedido já terminado responde 200 sem mexer.
    */
   async andamentoDoPedido(loja: LojaFarmaerp, id: string, corpo: unknown): Promise<Record<string, never>> {
-    await this.prisma.integracaoFarmaerp.updateMany({ where: { id: loja.integracaoId, pedidosAndamentoDesde: null }, data: { pedidosAndamentoDesde: new Date() } });
     const a = lerAndamentoDoPedidoFarmaerp(corpo, new Date());
     if ('erro' in a) throw erroErp(422, a.erro);
+    await this.prisma.integracaoFarmaerp.updateMany({ where: { id: loja.integracaoId, pedidosAndamentoDesde: null }, data: { pedidosAndamentoDesde: new Date() } });
     if (!/^\d{1,9}$/.test(id)) throw erroErp(404, 'NOT_FOUND');
     const i = await this.prisma.integracaoFarmaerp.findUnique({ where: { id: loja.integracaoId }, select: { pedidosDesde: true } });
     if (!i?.pedidosDesde) throw erroErp(404, 'NOT_FOUND');

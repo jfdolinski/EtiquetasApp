@@ -2,11 +2,13 @@ import { describe, expect, it } from 'vitest';
 import * as app from '../../../apps/mobile/src/regras';
 import { buscarNoCatalogo, centavosDe, descontoMaximoCentavos, normalizarCelular, normalizarCep, textoDaMudanca, formatarCelular, formatarCentavos, ROTULO_MODALIDADE, ROTULO_PAGAMENTO, rotuloSituacaoPedido, linkMapa, PRECISAO_BOA_METROS, textoEndereco, textoFaixa } from './pedidos';
 import { linkWhatsApp, mensagemWhatsApp, PROXIMA_SITUACAO, rotuloAvancar } from './pedidos-painel';
+import { MENSAGEM_PEDIDO_NO_CAIXA } from './farmaerp';
 
 /** O aplicativo só importa tipos daqui: as regras de pedidos são copiadas em apps/mobile/src/regras.ts. */
 describe('cópias do aplicativo', () => {
   it('dão o mesmo resultado que as regras daqui', () => {
     for (const c of [0, 5, 499, 123450, -250, 10_000_000]) expect(app.formatarCentavos(c)).toBe(formatarCentavos(c));
+    expect(app.MENSAGEM_PEDIDO_NO_CAIXA).toBe(MENSAGEM_PEDIDO_NO_CAIXA);
     expect(app.formatarCelular('11987654321')).toBe(formatarCelular('11987654321'));
     const situacoes = ['NOVO', 'EM_SEPARACAO', 'PRONTO', 'CONCLUIDO', 'CANCELADO'] as const;
     const modalidades = ['ENTREGA', 'AGENDADA', 'EXPRESSA', 'RETIRADA'] as const;

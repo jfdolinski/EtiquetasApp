@@ -1,7 +1,6 @@
 import { useCallback, useEffect, useState } from 'react';
 import { FlatList, Linking, Pressable, RefreshControl, ScrollView, StyleSheet, Text, TextInput, View } from 'react-native';
 import type { PedidoCompleto, PedidoResumo } from '../../../packages/shared/src/pedidos-painel';
-import { MENSAGEM_PEDIDO_NO_CAIXA } from '../../../packages/shared/src/farmaerp';
 import type { UsuarioLogado } from '../../../packages/shared/src/tipos';
 import type { Api } from './api';
 import {
@@ -12,6 +11,7 @@ import {
   pedidoTerminado,
   PROXIMA_SITUACAO,
   rotuloAvancar,
+  MENSAGEM_PEDIDO_NO_CAIXA,
   rotuloSituacaoPedido,
   linkMapa,
   PRECISAO_BOA_METROS,
