@@ -118,6 +118,59 @@ O ack `cancelled` confirma o cancelamento; os outros resultados confirmam o pedi
 resultado aparecem no detalhe do pedido. Uma mudança nos itens depois do ack não tem como ser
 avisada, porque o contrato não tem esse status.
 
+### Produtos da loja (proposta do Flow, falta o FarmaERP implementar)
+
+A loja dos Pedidos (link do cliente e venda pelo aplicativo) pode tirar os produtos do FarmaERP em
+vez de uma consulta SQL: em Pedidos › Configuração, **Fonte dos produtos = FarmaERP (API)**. A opção
+aparece quando a integração tem chave, ID da filial e endereço da API. A cada atualização do catálogo
+(o intervalo escolhido na tela, 15 minutos por padrão), o Flow pede ao FarmaERP:
+
+```
+GET {Endereço da API do FarmaERP}/integrations/flow/branches/{ID da filial}/products?limit=1000[&cursor=...]
+X-Flow-Timestamp: 1764500000
+X-Flow-Signature: sha256=<HMAC-SHA256 de "{timestamp}." com a chave da filial>
+```
+
+A assinatura é a mesma do webhook, com o corpo vazio: o texto assinado é o timestamp seguido de um
+ponto. A resposta, `200` com JSON:
+
+```json
+{
+  "products": [
+    { "code": "10", "barcode": "7890000000001", "name": "Dipirona 500 mg", "price": "12.90",
+      "list_price": "15.00", "unit": "CX", "category": "Analgésicos", "stock": "50",
+      "manufacturer": "EMS", "active_ingredient": "Dipirona monoidratada" }
+  ],
+  "next_cursor": "texto opaco para a próxima página, ou null na última"
+}
+```
+
+| Campo | Obrigatório | O que é |
+| --- | --- | --- |
+| `code` | sim | Código do produto no FarmaERP. Volta nos itens dos pedidos (`GET /orders`). |
+| `name` | sim | Nome para o cliente. |
+| `price` | sim | Preço de venda, decimal com ponto (`"12.90"` ou `12.9`). Zero ou vazio fica de fora. |
+| `stock` | sim | Quantidade disponível, decimal com ponto. Zero, negativo ou vazio fica de fora da loja. |
+| `barcode` | não | EAN. Serve para as fotos e o nome do catálogo, para os banidos e para a folha de lançamento. |
+| `list_price` | não | Preço "de", riscado quando é maior que `price`. |
+| `unit`, `category` | não | Unidade (CX, FR, UN) e categoria (vira as abas da loja). |
+| `manufacturer`, `active_ingredient` | não | Podem aparecer no cartão do produto (Detalhe do produto na Configuração). |
+
+Campos a mais são ignorados. Mande só o que pode ir para o cliente: custo, margem e fornecedor não
+têm campo de propósito.
+
+**Limites do lado do Flow:**
+- até 50 páginas e 20.000 produtos;
+- 5 MB por página;
+- 30 s por página e 2 minutos no total.
+
+O mesmo `next_cursor` duas vezes é tratado como erro. O Flow não segue redirecionamento, e o endereço
+precisa ser HTTPS público, como no webhook.
+
+**Quando falha** (404, assinatura recusada, JSON fora do formato, demora), a loja continua com a
+última lista boa até a validade da cópia, e a tela mostra o motivo. O 404 aparece como "O FarmaERP
+ainda não tem a rota de produtos".
+
 ## Webhook
 
 O endereço é `POST {Endereço da API do FarmaERP}/integrations/flow/branches/{ID da filial}/webhook`.

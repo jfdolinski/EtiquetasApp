@@ -408,6 +408,82 @@ test('ERP por API: o FarmaERP já vem cadastrado e Consultas SQL leva para Entre
   expect(erros).toEqual([]);
 });
 
+test('Pedidos: produtos lidos da API do FarmaERP, assinados, em páginas, e a loja mostra', async ({ page }) => {
+  test.setTimeout(120_000);
+  const pedidos: { url: string; cabecalhos: Record<string, string | string[] | undefined> }[] = [];
+  let respostas404 = 1;
+  const servidor: Server = createServer((req, res) => {
+    pedidos.push({ url: req.url ?? '', cabecalhos: req.headers });
+    if (!req.url?.includes('/products')) return void res.writeHead(200).end('ok');
+    // A rota ainda não existe no FarmaERP: a tela mostra o motivo e nada é apagado.
+    if (respostas404-- > 0) return void res.writeHead(404).end();
+    const segunda = req.url.includes('cursor=p2');
+    const corpo = segunda
+      ? { products: [{ code: '11', barcode: '7891000100103', name: 'Soro fisiológico', price: 7.5, unit: 'FR', category: 'Higiene', stock: '3' }], next_cursor: null }
+      : {
+          products: [
+            { code: '10', barcode: '7890000000001', name: 'Dipirona 500 mg', price: '12.90', list_price: '15.00', unit: 'CX', category: 'Analgésicos', stock: '50', manufacturer: 'EMS' },
+            { code: '12', barcode: '7890000000002', name: 'Sem estoque', price: '9.90', stock: '0' },
+          ],
+          next_cursor: 'p2',
+        };
+    res.writeHead(200, { 'Content-Type': 'application/json' }).end(JSON.stringify(corpo));
+  });
+  await new Promise<void>((ok) => servidor.listen(PORTA, ok));
+  try {
+    const { emp, chave } = await lojaFarmaerp();
+    const filial = randomUUID();
+    const configuracao = () => pedir('GET', '/pedidos/configuracao', { token: emp.adminToken });
+    // Sem filial e endereço ainda não dá para ler.
+    expect((await configuracao()).j.farmaerpDisponivel).toBe(false);
+    expect((await pedir('PUT', '/entregas/farmaerp', { token: emp.adminToken, corpo: { filialId: filial, apiUrl: 'https://erp.exemplo.com.br', chamarAutomatico: true } })).status).toBe(200);
+    await sql(`UPDATE integracoes_farmaerp SET api_url = $2 WHERE empresa_id = $1`, [emp.id, `http://localhost:${PORTA}`]);
+    expect((await configuracao()).j).toMatchObject({ farmaerpDisponivel: true, fonte: 'CONSULTA' });
+    await sql(`UPDATE empresas SET horario_funcionamento = $2 WHERE id = $1`, [emp.id, JSON.stringify(SEMPRE_ABERTA)]);
+
+    const erros: string[] = [];
+    page.on('pageerror', (x) => erros.push(x.message));
+    page.on('console', (m) => m.type() === 'error' && !m.text().includes('400') && erros.push(`${m.text()} @ ${m.location().url}`));
+    await page.setViewportSize({ width: 1400, height: 1000 });
+    await entrar(page, emp.adminEmail, emp.adminSenha);
+    await page.goto('/pedidos');
+    await page.getByRole('tab', { name: 'Configuração' }).click();
+    await page.getByLabel('Fonte dos produtos').selectOption('FARMAERP');
+    await expect(page.getByTestId('fonte-farmaerp')).toBeVisible();
+    await expect(page.getByLabel('Consulta', { exact: true })).toHaveCount(0);
+    // Primeira leitura: 404, a rota ainda não existe lá.
+    await page.getByRole('button', { name: 'Ler os produtos agora' }).click();
+    await expect(page.getByText('O FarmaERP ainda não tem a rota de produtos')).toBeVisible();
+    await page.getByRole('button', { name: 'Ler os produtos agora' }).click();
+    await expect(page.getByText('Dipirona 500 mg')).toBeVisible();
+    await page.getByLabel('Receber pedidos pelo link').check();
+    await page.getByLabel('Endereço para retirada').fill('Rua da Farmácia, 1');
+    await page.getByRole('button', { name: 'Salvar' }).click();
+    await expect(page.getByText('Configuração salva.')).toBeVisible();
+    await expect(page.getByText('Produtos: FarmaERP (API)')).toBeVisible();
+
+    const [c] = await sql(`SELECT fonte, consulta_id, quantidade_itens, itens, erro, codigo_link FROM configuracoes_pedidos WHERE empresa_id = $1`, [emp.id]);
+    expect(c).toMatchObject({ fonte: 'FARMAERP', consulta_id: null, quantidade_itens: 2, erro: null });
+    expect(c.itens.map((i: { codigo: string }) => i.codigo)).toEqual(['10', '11']);
+    expect(c.itens[0]).toMatchObject({ precoCentavos: 1290, precoDeCentavos: 1500, estoque: 50, codigoBarras: '7890000000001' });
+
+    // Cada página vai assinada como o webhook (corpo vazio) e segue o next_cursor.
+    const lidas = pedidos.filter((p) => p.url.includes('/products'));
+    expect(lidas.at(-2)!.url).toBe(`/integrations/flow/branches/${filial}/products?limit=1000`);
+    expect(lidas.at(-1)!.url).toBe(`/integrations/flow/branches/${filial}/products?limit=1000&cursor=p2`);
+    const momento = lidas.at(-1)!.cabecalhos['x-flow-timestamp'] as string;
+    expect(lidas.at(-1)!.cabecalhos['x-flow-signature']).toBe(`sha256=${createHmac('sha256', chave).update(`${momento}.`).digest('hex')}`);
+
+    // A loja pública mostra os produtos do FarmaERP.
+    const catalogo = await pedir('GET', `/loja/${c.codigo_link}`);
+    expect(catalogo.status, JSON.stringify(catalogo.j)).toBe(200);
+    expect(JSON.stringify(catalogo.j)).toContain('Soro fisiológico');
+    expect(erros).toEqual([]);
+  } finally {
+    servidor.close();
+  }
+});
+
 async function entrar(page: Page, email: string, senha: string) {
   await page.setExtraHTTPHeaders({ 'x-forwarded-for': ip() });
   await page.goto('/');

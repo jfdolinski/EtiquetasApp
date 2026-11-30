@@ -1,4 +1,5 @@
-import { ROTULO_PAGAMENTO, type EnderecoPedido, type FormaPagamento, type ItemConferido } from './pedidos';
+import { ROTULO_PAGAMENTO, type ColunasCatalogo, type EnderecoPedido, type FormaPagamento, type ItemConferido } from './pedidos';
+import type { Registro } from './etiquetas/tipos';
 import { normalizarCnpj, validarCnpj } from './cnpj';
 
 /**
@@ -292,4 +293,92 @@ export function problemaNoCnpjFarmaerp(enviado: string | undefined, daEmpresa: s
   const c = normalizarCnpj(enviado.trim());
   if (!validarCnpj(c)) return 'INVALID_CNPJ';
   return c === normalizarCnpj(daEmpresa) ? null : 'CNPJ_MISMATCH';
+}
+
+// Produtos da loja (Pedidos) lidos da API do FarmaERP ------------------------------------------
+
+/**
+ * Campos de cada produto na resposta do FarmaERP → coluna com que o Flow trata o produto. Os nomes
+ * das colunas casam com o resto do Flow: `codigo_barras` é reconhecido como código de barras (banidos,
+ * fotos e aviso ao catálogo).
+ */
+export const CAMPOS_PRODUTO_FARMAERP = {
+  code: 'codigo',
+  barcode: 'codigo_barras',
+  name: 'nome',
+  price: 'preco',
+  list_price: 'preco_de',
+  unit: 'unidade',
+  category: 'categoria',
+  stock: 'estoque',
+  manufacturer: 'fabricante',
+  active_ingredient: 'principio_ativo',
+} as const;
+
+export const COLUNAS_PRODUTO_FARMAERP: string[] = Object.values(CAMPOS_PRODUTO_FARMAERP);
+
+/** Com a fonte FarmaERP as colunas do catálogo são fixas: a tela não pede para escolher. */
+export const COLUNAS_CATALOGO_FARMAERP: ColunasCatalogo = {
+  colunaCodigo: 'codigo',
+  colunaNome: 'nome',
+  colunaPreco: 'preco',
+  colunaPrecoDe: 'preco_de',
+  colunaUnidade: 'unidade',
+  colunaCategoria: 'categoria',
+  colunaEstoque: 'estoque',
+  colunaCodigoBarras: 'codigo_barras',
+};
+
+/** Até 50 páginas de até 1.000 produtos: o mesmo teto das consultas do catálogo. */
+export const MAX_PAGINAS_PRODUTOS_FARMAERP = 50;
+export const PRODUTOS_POR_PAGINA_FARMAERP = 1000;
+
+export function urlDosProdutosFarmaerp(apiUrl: string, filialId: string, cursor: string | null): string {
+  const base = `${apiUrl.replace(/\/+$/, '')}/integrations/flow/branches/${filialId}/products?limit=${PRODUTOS_POR_PAGINA_FARMAERP}`;
+  return cursor ? `${base}&cursor=${encodeURIComponent(cursor)}` : base;
+}
+
+const DECIMAIS = new Set<string>(['price', 'list_price', 'stock']);
+
+/** Número do contrato: decimal com ponto, em texto ("12.90") ou número. Outra coisa vale vazio. */
+function decimalDoFarmaerp(v: unknown): number | null {
+  if (typeof v === 'number') return Number.isFinite(v) ? v : null;
+  if (typeof v === 'string' && /^-?\d{1,12}(\.\d{1,6})?$/.test(v.trim())) return Number(v.trim());
+  return null;
+}
+
+function textoDoFarmaerp(v: unknown): string | null {
+  if (typeof v === 'number' && Number.isFinite(v)) return String(v);
+  if (typeof v === 'string' && v.trim()) return v.trim().slice(0, 200);
+  return null;
+}
+
+/**
+ * Uma página de `GET .../products`: `{ "products": [...], "next_cursor": "..." | null }`. Cada produto
+ * vira um registro com as colunas de `CAMPOS_PRODUTO_FARMAERP`; campo desconhecido fica de fora.
+ * Resposta fora do formato lança erro com a frase para a tela.
+ */
+export function paginaDeProdutosFarmaerp(json: unknown): { registros: Registro[]; proximo: string | null } {
+  const o = json as { products?: unknown; next_cursor?: unknown } | null;
+  if (!o || typeof o !== 'object' || !Array.isArray(o.products)) throw new Error('A resposta do FarmaERP não tem a lista "products".');
+  if (o.next_cursor !== undefined && o.next_cursor !== null && (typeof o.next_cursor !== 'string' || o.next_cursor.length > 500)) {
+    throw new Error('O "next_cursor" do FarmaERP precisa ser texto ou null.');
+  }
+  const registros = o.products.flatMap((p): Registro[] => {
+    if (!p || typeof p !== 'object') return [];
+    const r: Registro = {};
+    for (const [campo, coluna] of Object.entries(CAMPOS_PRODUTO_FARMAERP)) {
+      const v = (p as Record<string, unknown>)[campo];
+      r[coluna] = DECIMAIS.has(campo) ? decimalDoFarmaerp(v) : textoDoFarmaerp(v);
+    }
+    return [r];
+  });
+  return { registros, proximo: typeof o.next_cursor === 'string' && o.next_cursor ? o.next_cursor : null };
+}
+
+/** Frase para a tela quando o FarmaERP não entrega a lista. */
+export function erroDosProdutosFarmaerp(status: number): string {
+  if (status === 404) return 'O FarmaERP ainda não tem a rota de produtos (GET /integrations/flow/branches/{filial}/products). Peça ao FarmaERP para ativá-la.';
+  if (status === 401 || status === 403) return 'O FarmaERP recusou a assinatura do Flow: confira se a chave cadastrada lá é a atual.';
+  return `O FarmaERP respondeu ${status} ao pedir a lista de produtos.`;
 }

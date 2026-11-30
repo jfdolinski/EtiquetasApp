@@ -600,7 +600,14 @@ export function situacaoDoCatalogo(c: { ativo: boolean; dadosEm: Date | null; va
 }
 
 /** O que a tela Configurar pedidos recebe. */
+/** De onde vêm os produtos da loja: uma consulta SQL ou a API do FarmaERP (Entregas › Integração). */
+export type FontePedidos = 'CONSULTA' | 'FARMAERP';
+export const FONTES_PEDIDOS: readonly FontePedidos[] = ['CONSULTA', 'FARMAERP'];
+
 export interface ConfiguracaoPedidosResumo {
+  fonte: FontePedidos;
+  /** A integração do FarmaERP tem chave, filial e endereço: dá para ler os produtos de lá. */
+  farmaerpDisponivel: boolean;
   /** Nulo até salvar a primeira vez. */
   codigoLink: string | null;
   /** Endereço da logomarca; nulo sem logomarca. */
@@ -623,6 +630,9 @@ export interface ConfiguracaoPedidosResumo {
 
 export interface SalvarConfiguracaoPedidos {
   ativo: boolean;
+  /** Sem o campo, CONSULTA (navegador antigo). */
+  fonte?: FontePedidos;
+  /** Vazio com a fonte FARMAERP. */
   consultaId: string;
   config: ConfigPedidos;
   intervaloMinutos: number;

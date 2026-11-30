@@ -13,7 +13,7 @@ import {
   statusParaFarmaerp,
   urlDoWebhookFarmaerp,
   vendaDaEntrega,
-  type EntregaFarmaerp, problemaNoCnpjFarmaerp, lerAvisoDoFarmaerp } from './farmaerp';
+  type EntregaFarmaerp, problemaNoCnpjFarmaerp, lerAvisoDoFarmaerp , paginaDeProdutosFarmaerp, erroDosProdutosFarmaerp, urlDosProdutosFarmaerp } from './farmaerp';
 
 const entrega = (e: Partial<EntregaFarmaerp> = {}): EntregaFarmaerp => ({
   id: '0195f3a0-0000-7000-8000-000000000001',
@@ -178,5 +178,33 @@ describe('lerAvisoDoFarmaerp', () => {
     expect(problemaNaConfigFarmaerp({ filialId: id, apiUrl: null, chamarAutomatico: true })).toMatch(/endereço da API/);
     expect(problemaNaConfigFarmaerp({ filialId: null, apiUrl: 'https://x.com.br', chamarAutomatico: true })).toMatch(/ID da filial/);
     expect(problemaNaConfigFarmaerp({ filialId: null, apiUrl: null, chamarAutomatico: true })).toBeNull();
+  });
+});
+
+describe('produtos do FarmaERP', () => {
+  it('lê uma página: decimais em texto ou número, campos desconhecidos de fora', () => {
+    const r = paginaDeProdutosFarmaerp({
+      products: [
+        { code: '10', barcode: '7890000000001', name: ' Dipirona ', price: '12.90', list_price: 15, unit: 'CX', category: 'Analgésicos', stock: '5', manufacturer: 'EMS', active_ingredient: 'Dipirona', cost: '3.00' },
+        { code: 11, name: 'Preço com vírgula', price: '12,90', stock: 'muitos' },
+        'lixo',
+      ],
+      next_cursor: 'abc',
+    });
+    expect(r.proximo).toBe('abc');
+    expect(r.registros).toEqual([
+      { codigo: '10', codigo_barras: '7890000000001', nome: 'Dipirona', preco: 12.9, preco_de: 15, unidade: 'CX', categoria: 'Analgésicos', estoque: 5, fabricante: 'EMS', principio_ativo: 'Dipirona' },
+      { codigo: '11', codigo_barras: null, nome: 'Preço com vírgula', preco: null, preco_de: null, unidade: null, categoria: null, estoque: null, fabricante: null, principio_ativo: null },
+    ]);
+    expect(paginaDeProdutosFarmaerp({ products: [], next_cursor: null }).proximo).toBeNull();
+    expect(paginaDeProdutosFarmaerp({ products: [] }).proximo).toBeNull();
+  });
+
+  it('recusa resposta fora do formato e explica o status', () => {
+    expect(() => paginaDeProdutosFarmaerp({ items: [] })).toThrow(/products/);
+    expect(() => paginaDeProdutosFarmaerp({ products: [], next_cursor: 3 })).toThrow(/next_cursor/);
+    expect(erroDosProdutosFarmaerp(404)).toMatch(/ainda não tem a rota de produtos/);
+    expect(erroDosProdutosFarmaerp(401)).toMatch(/assinatura/);
+    expect(urlDosProdutosFarmaerp('https://api.farma.com.br/', 'f1', 'a b')).toBe('https://api.farma.com.br/integrations/flow/branches/f1/products?limit=1000&cursor=a%20b');
   });
 });

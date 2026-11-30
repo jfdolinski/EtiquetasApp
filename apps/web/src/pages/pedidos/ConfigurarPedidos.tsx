@@ -3,6 +3,9 @@ import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import {
   caminhoCatalogo,
   centavosDe,
+  COLUNAS_CATALOGO_FARMAERP,
+  COLUNAS_PRODUTO_FARMAERP,
+  type FontePedidos,
   colunasSugeridasPedidos,
   MAX_CAMPOS_DETALHE,
   CONFIG_VENDAS_PADRAO,
@@ -35,6 +38,7 @@ import {
 } from '@etiquetas/shared';
 import { api } from '../../api';
 import { useAuth } from '../../auth';
+import { Link } from 'react-router';
 import { Alerta, Botao, Campo, Selecao, Selo, formatarData } from '../../components/ui';
 
 const COR_SITUACAO: Record<SituacaoCatalogo, 'verde' | 'amarelo' | 'vermelho' | 'cinza'> = {
@@ -58,6 +62,7 @@ const COLUNAS: { chave: keyof ColunasCatalogo; rotulo: string; obrigatoria?: boo
 /** O formulário guarda o dinheiro como o texto digitado; vira centavos só ao conferir e salvar. */
 interface Formulario {
   ativo: boolean;
+  fonte: FontePedidos;
   consultaId: string;
   colunas: ColunasCatalogo;
   comFotos: boolean;
@@ -89,8 +94,9 @@ function formularioDe(c: ConfiguracaoPedidosResumo): Formulario {
   const { config: k } = c;
   return {
     ativo: c.ativo,
+    fonte: c.fonte ?? 'CONSULTA',
     consultaId: c.consultaId ?? '',
-    colunas: { colunaCodigo: k.colunaCodigo, colunaNome: k.colunaNome, colunaPreco: k.colunaPreco, colunaPrecoDe: k.colunaPrecoDe, colunaUnidade: k.colunaUnidade, colunaCategoria: k.colunaCategoria, colunaEstoque: k.colunaEstoque, colunaCodigoBarras: k.colunaCodigoBarras },
+    colunas: c.fonte === 'FARMAERP' ? COLUNAS_CATALOGO_FARMAERP : { colunaCodigo: k.colunaCodigo, colunaNome: k.colunaNome, colunaPreco: k.colunaPreco, colunaPrecoDe: k.colunaPrecoDe, colunaUnidade: k.colunaUnidade, colunaCategoria: k.colunaCategoria, colunaEstoque: k.colunaEstoque, colunaCodigoBarras: k.colunaCodigoBarras },
     comFotos: k.comFotos,
     dadosDoCatalogo: k.dadosDoCatalogo ?? false,
     minimo: k.pedidoMinimoCentavos ? reais(k.pedidoMinimoCentavos) : '',
@@ -133,7 +139,7 @@ function corpoDe(f: Formulario): SalvarConfiguracaoPedidos {
     camposDetalhe: f.camposDetalhe.map((d) => ({ coluna: d.coluna, rotulo: d.rotulo.trim() })),
     vendas: { ...f.vendas, descontoMaximoPercentual: f.descontoVendedor.trim() === '' ? 0 : Number(f.descontoVendedor.trim().replace(',', '.')) },
   };
-  return { ativo: f.ativo, consultaId: f.consultaId, config, intervaloMinutos: Number(f.intervalo), validadeMinutos: Number(f.validade), horario: f.horario };
+  return { ativo: f.ativo, fonte: f.fonte, consultaId: f.fonte === 'FARMAERP' ? '' : f.consultaId, config, intervaloMinutos: Number(f.intervalo), validadeMinutos: Number(f.validade), horario: f.horario };
 }
 
 export function ConfigurarPedidos() {
@@ -163,10 +169,14 @@ export function ConfigurarPedidos() {
   });
   const novoLink = useMutation({ mutationFn: () => api<ConfiguracaoPedidosResumo>('/pedidos/configuracao/novo-link', { metodo: 'POST' }), onSuccess: (c) => cliente.setQueryData(chave, c) });
   const atualizar = useMutation({ mutationFn: () => api<ConfiguracaoPedidosResumo>('/pedidos/configuracao/atualizar', { metodo: 'POST' }), onSuccess: (c) => cliente.setQueryData(chave, c) });
-  const previa = useMutation({ mutationFn: (x: { consultaId: string; colunas: ColunasCatalogo & { dadosDoCatalogo: boolean } }) => api<PreviaCatalogo>('/pedidos/configuracao/previa', { metodo: 'POST', corpo: x }) });
+  const previa = useMutation({ mutationFn: (x: { fonte: FontePedidos; consultaId: string; colunas: ColunasCatalogo & { dadosDoCatalogo: boolean } }) => api<PreviaCatalogo>('/pedidos/configuracao/previa', { metodo: 'POST', corpo: x }) });
 
   const consulta = consultas.find((c) => c.id === f?.consultaId);
-  const colunasDaConsulta = useMemo(() => (previa.data?.colunas.length ? previa.data.colunas : (consulta?.colunas ?? [])), [previa.data, consulta]);
+  const doFarmaerp = f?.fonte === 'FARMAERP';
+  const colunasDaConsulta = useMemo(
+    () => (doFarmaerp ? COLUNAS_PRODUTO_FARMAERP : previa.data?.colunas.length ? previa.data.colunas : (consulta?.colunas ?? [])),
+    [doFarmaerp, previa.data, consulta],
+  );
 
   if (error) return <Alerta>{(error as Error).message}</Alerta>;
   if (!atual || !f) return <p className="text-sm text-slate-500">Carregando…</p>;
@@ -176,7 +186,7 @@ export function ConfigurarPedidos() {
     setF({ ...f, ...parte });
   };
   const corpo = corpoDe(f);
-  const problema = !f.consultaId
+  const problema = !doFarmaerp && !f.consultaId
     ? 'Escolha a consulta dos produtos.'
     : f.localRetirada.trim() && !pontoDoTexto(f.localRetirada)
       ? 'Não entendi as coordenadas do local de retirada. Cole como "-23.5505, -46.6333".'
@@ -192,6 +202,18 @@ export function ConfigurarPedidos() {
     const colunas = Object.fromEntries(Object.entries(f.colunas).map(([k, v]) => [k, v && c?.colunas.includes(v) ? v : sugeridas[k as keyof ColunasCatalogo]])) as unknown as ColunasCatalogo;
     mudar({ consultaId: id, colunas });
   };
+  const escolherFonte = (fonte: FontePedidos) => {
+    previa.reset();
+    const c = consultas.find((x) => x.id === f.consultaId);
+    // O detalhe só fica com o que a fonte nova também traz.
+    const traz = fonte === 'FARMAERP' ? COLUNAS_PRODUTO_FARMAERP : (c?.colunas ?? []);
+    mudar({
+      fonte,
+      colunas: fonte === 'FARMAERP' ? COLUNAS_CATALOGO_FARMAERP : formularioDe({ ...atual, fonte: 'CONSULTA' }).colunas,
+      camposDetalhe: f.camposDetalhe.filter((d) => traz.includes(d.coluna)),
+    });
+  };
+  const mostraFonte = atual.farmaerpDisponivel || f.fonte === 'FARMAERP';
 
   return (
     <div className="grid gap-6 lg:grid-cols-[minmax(0,1fr)_380px]">
@@ -223,6 +245,25 @@ export function ConfigurarPedidos() {
         </Secao>
 
         <Secao titulo="Produtos">
+          {mostraFonte && (
+            <Selecao rotulo="Fonte dos produtos" value={f.fonte} onChange={(e) => escolherFonte(e.target.value as FontePedidos)}>
+              <option value="CONSULTA">Consulta SQL (banco do sistema, pelo agente)</option>
+              <option value="FARMAERP" disabled={!atual.farmaerpDisponivel}>FarmaERP (API){atual.farmaerpDisponivel ? '' : ' — complete a integração'}</option>
+            </Selecao>
+          )}
+          {!mostraFonte && consultas.length === 0 && (
+            <Alerta tipo="info">
+              Nenhuma consulta SQL cadastrada. Se a empresa usa o FarmaERP, complete a integração em{' '}
+              <Link to="/entregas?aba=integracao" className="font-medium underline">Entregas › Integração</Link> (chave, filial e endereço) e escolha aqui os produtos do FarmaERP.
+            </Alerta>
+          )}
+          {doFarmaerp ? (
+            <div className="space-y-1 rounded-md border border-slate-200 bg-slate-50 p-3 text-sm text-slate-700" data-testid="fonte-farmaerp">
+              <p>Os produtos vêm da API do FarmaERP desta filial, a cada atualização: código, código de barras, nome, preço, preço anterior, unidade, categoria e estoque. Não há colunas para escolher.</p>
+              {!atual.farmaerpDisponivel && <p className="text-amber-700">A integração do FarmaERP está incompleta: confira a chave, a filial e o endereço em Entregas › Integração.</p>}
+            </div>
+          ) : (
+          <>
           <Selecao rotulo="Consulta" value={f.consultaId} onChange={(e) => escolherConsulta(e.target.value)}>
             <option value="">Escolher…</option>
             {consultas.map((c) => (
@@ -243,6 +284,8 @@ export function ConfigurarPedidos() {
               </div>
             ))}
           </div>
+          </>
+          )}
           <label className="flex items-start gap-2 text-sm text-slate-700">
             <input type="checkbox" className="mt-0.5" checked={f.comFotos} onChange={(e) => mudar({ comFotos: e.target.checked })} />
             <span>
@@ -260,8 +303,8 @@ export function ConfigurarPedidos() {
             </span>
           </label>
           <div>
-            <Botao variante="secundario" disabled={!f.consultaId || previa.isPending} onClick={() => previa.mutate({ consultaId: f.consultaId, colunas: { ...f.colunas, dadosDoCatalogo: f.dadosDoCatalogo } })}>
-              {previa.isPending ? 'Lendo…' : 'Ler a consulta agora'}
+            <Botao variante="secundario" disabled={(!doFarmaerp && !f.consultaId) || previa.isPending} onClick={() => previa.mutate({ fonte: f.fonte, consultaId: doFarmaerp ? '' : f.consultaId, colunas: { ...f.colunas, dadosDoCatalogo: f.dadosDoCatalogo } })}>
+              {previa.isPending ? 'Lendo…' : doFarmaerp ? 'Ler os produtos agora' : 'Ler a consulta agora'}
             </Botao>
           </div>
           {previa.error && <Alerta>{(previa.error as Error).message}</Alerta>}
@@ -443,7 +486,7 @@ export function ConfigurarPedidos() {
           <dl className="mt-3 space-y-1 text-sm text-slate-600">
             <div>{atual.quantidadeItens} produtos no catálogo</div>
             <div>Atualizado: {atual.dadosEm ? formatarData(atual.dadosEm) : 'nunca'}</div>
-            {atual.consultaNome && <div>Consulta: {atual.consultaNome}</div>}
+            {atual.fonte === 'FARMAERP' ? <div>Produtos: FarmaERP (API)</div> : atual.consultaNome && <div>Consulta: {atual.consultaNome}</div>}
             {atual.responsavelNome && <div>Roda em nome de: {atual.responsavelNome}</div>}
           </dl>
           {atual.catalogoSemChave && (f.comFotos || f.dadosDoCatalogo) && (

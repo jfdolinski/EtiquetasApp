@@ -1,11 +1,9 @@
 import { BadRequestException, HttpException, Injectable, Logger, OnApplicationBootstrap, OnModuleDestroy } from '@nestjs/common';
 import { Prisma } from '@prisma/client';
 import { randomBytes } from 'node:crypto';
-import { lookup } from 'node:dns/promises';
 import {
   DIAS_REGISTRO_FARMAERP,
   esperaDoWebhookFarmaerp,
-  ipPrivado,
   observacaoDaEntrega,
   pedidoParaFarmaerp,
   pedidoPendenteFarmaerp,
@@ -39,6 +37,7 @@ import { ChamadasService } from '../entregas/chamadas';
 import { PedidosErpService } from '../entregas/pedidos-erp';
 import { PrismaService } from '../prisma/prisma.service';
 import { assinaturaFarmaerp } from './assinatura';
+import { conferirDestinoFarmaerp } from './destino';
 
 const DIA_MS = 86_400_000;
 const INTERVALO_MS = 5_000;
@@ -407,14 +406,7 @@ export class FarmaerpService implements OnApplicationBootstrap, OnModuleDestroy 
 
   /** Só HTTPS público (o DNS não pode cair em rede interna), sem seguir redirecionamento, 10 s. */
   private async postar(url: string, corpo: string, chave: string): Promise<number> {
-    const redeInterna = !!process.env.WEBHOOK_PERMITE_REDE_INTERNA;
-    const problema = redeInterna ? null : problemaNoWebhook(url);
-    if (problema) throw new Error(problema);
-    if (!redeInterna) {
-      const ips = await lookup(new URL(url).hostname, { all: true }).catch(() => [] as { address: string }[]);
-      if (!ips.length) throw new Error('O endereço do FarmaERP não foi encontrado (DNS).');
-      if (ips.some((x) => ipPrivado(x.address))) throw new Error('O endereço do FarmaERP aponta para uma rede interna.');
-    }
+    await conferirDestinoFarmaerp(url);
     const momento = Math.floor(Date.now() / 1000);
     const r = await fetch(url, {
       method: 'POST',

@@ -5,6 +5,8 @@ import type { BanidosService } from '../banidos/banidos.service';
 import type { ConsultasService } from '../consultas/consultas.service';
 import type { PrismaService } from '../prisma/prisma.service';
 import type { FotosProdutoTelaService } from '../telas/fotos';
+import type { ProdutosFarmaerpService } from '../farmaerp/produtos';
+import type { CatalogoService } from '../posts/catalogo.service';
 import { ConfiguracaoPedidosService } from './configuracao';
 
 process.env.JWT_SECRET = 'x'.repeat(32);
@@ -54,8 +56,25 @@ function montar(registro: Record<string, unknown> = {}, consulta: Record<string,
     buscar: jest.fn(async () => null),
   };
   const auditoria = { registrar: jest.fn() };
-  const s = new ConfiguracaoPedidosService(prisma as unknown as PrismaService, auditoria as unknown as AuditoriaService, consultas as unknown as ConsultasService, banidos as unknown as BanidosService, fotos as unknown as FotosProdutoTelaService);
-  return { s, prisma, tx, consultas, fotos, auditoria };
+  const produtosFarmaerp = {
+    disponivel: jest.fn(async () => true),
+    ler: jest.fn(async () => [
+      { codigo: '10', codigo_barras: '7890000000001', nome: 'Dipirona', preco: 12.9, preco_de: 15, unidade: 'CX', categoria: 'Analgésicos', estoque: 5, fabricante: 'EMS', principio_ativo: null },
+      { codigo: '11', codigo_barras: '791', nome: 'Banido', preco: 5, preco_de: null, unidade: null, categoria: null, estoque: 9, fabricante: null, principio_ativo: null },
+      { codigo: '12', codigo_barras: null, nome: 'Sem estoque', preco: 3, preco_de: null, unidade: null, categoria: null, estoque: 0, fabricante: null, principio_ativo: null },
+    ]),
+  };
+  const catalogo = { avisarConsulta: jest.fn() };
+  const s = new ConfiguracaoPedidosService(
+    prisma as unknown as PrismaService,
+    auditoria as unknown as AuditoriaService,
+    consultas as unknown as ConsultasService,
+    banidos as unknown as BanidosService,
+    fotos as unknown as FotosProdutoTelaService,
+    produtosFarmaerp as unknown as ProdutosFarmaerpService,
+    catalogo as unknown as CatalogoService,
+  );
+  return { s, prisma, tx, consultas, fotos, auditoria, produtosFarmaerp, catalogo };
 }
 
 const dados = (mock: jest.Mock) => (mock.mock.calls[0] as unknown as [{ data: Record<string, unknown> }])[0].data;
@@ -208,5 +227,42 @@ describe('salvar a configuração', () => {
     const { s, prisma } = montar();
     prisma.configuracaoPedidos.updateMany.mockResolvedValueOnce({ count: 0 });
     await expect(s.novoLink('e1', 'u1')).rejects.toThrow(/Salve/);
+  });
+});
+
+describe('produtos do FarmaERP', () => {
+  it('lê da API com as colunas fixas, sem consulta, sem banidos e sem estoque zerado, e avisa o catálogo', async () => {
+    const { s, prisma, consultas, produtosFarmaerp, catalogo } = montar({ fonte: 'FARMAERP', consultaId: null, responsavelId: null, responsavel: null, config: { ...CONFIG, colunaCodigo: 'outra', camposDetalhe: [{ coluna: 'fabricante', rotulo: 'Fabricante' }] } });
+    await s.atualizarDados('e1');
+    expect(consultas.executar).not.toHaveBeenCalled();
+    expect(produtosFarmaerp.ler).toHaveBeenCalledWith('e1');
+    expect(catalogo.avisarConsulta).toHaveBeenCalledWith('e1', expect.objectContaining({ linhas: [['7890000000001'], ['791'], [null]] }));
+    const d = dados(prisma.configuracaoPedidos.update);
+    expect(d.erro).toBeNull();
+    expect(d.itens).toEqual([
+      { codigo: '10', nome: 'Dipirona', precoCentavos: 1290, precoDeCentavos: 1500, unidade: 'CX', categoria: 'Analgésicos', estoque: 5, codigoBarras: '7890000000001', detalhes: [{ rotulo: 'Fabricante', valor: 'EMS' }] },
+    ]);
+  });
+
+  it('falha do FarmaERP guarda o motivo e mantém a cópia', async () => {
+    const { s, prisma, produtosFarmaerp } = montar({ fonte: 'FARMAERP', consultaId: null });
+    produtosFarmaerp.ler.mockRejectedValueOnce(new Error('O FarmaERP ainda não tem a rota de produtos'));
+    await s.atualizarDados('e1');
+    expect(prisma.configuracaoPedidos.update).not.toHaveBeenCalled();
+    expect(prisma.configuracaoPedidos.updateMany).toHaveBeenCalledWith({ where: { empresaId: 'e1' }, data: { erro: expect.stringMatching(/rota de produtos/) } });
+  });
+
+  it('salvar com o FarmaERP dispensa a consulta e exige a integração completa', async () => {
+    const { s, tx, prisma, produtosFarmaerp } = montar();
+    const corpo = { ativo: false, fonte: 'FARMAERP', consultaId: '', config: { ...CONFIG, colunaCodigo: '', colunaNome: '', colunaPreco: '', camposDetalhe: [{ coluna: 'custo', rotulo: 'Custo' }] }, intervaloMinutos: 15, validadeMinutos: 120, horario: horarioVazio() };
+    await s.salvar('e1', corpo as never, 'u1');
+    expect(prisma.consultaSql.findFirst).not.toHaveBeenCalled();
+    const gravado = (tx.configuracaoPedidos.upsert.mock.calls[0] as unknown as [{ update: { fonte: string; consultaId: string | null; config: ConfigPedidos } }])[0].update;
+    expect(gravado.fonte).toBe('FARMAERP');
+    expect(gravado.consultaId).toBeNull();
+    expect(gravado.config.colunaCodigo).toBe('codigo');
+    expect(gravado.config.camposDetalhe).toEqual([]);
+    produtosFarmaerp.disponivel.mockResolvedValueOnce(false);
+    await expect(s.salvar('e1', corpo as never, 'u1')).rejects.toThrow(/Entregas › Integração/);
   });
 });

@@ -1,3 +1,4 @@
+import { FarmaerpModule } from '../farmaerp/farmaerp.module';
 import { Module } from '@nestjs/common';
 import { BanidosModule } from '../banidos/banidos.module';
 import { ConsultasModule } from '../consultas/consultas.module';
@@ -10,5 +11,5 @@ import { VendasController, VendasService } from './vendas';
 import { ImpressaoModule } from '../impressao/impressao.module';
 import { EntregasModule } from '../entregas/entregas.module';
 
-@Module({ imports: [ConsultasModule, BanidosModule, TelasModule, ImpressaoModule, EntregasModule], controllers: [ConfiguracaoPedidosController, VendasController, LojaController, PainelPedidosController], providers: [ConfiguracaoPedidosService, LojaService, CepService, PainelPedidosService, VendasService] })
+@Module({ imports: [ConsultasModule, BanidosModule, TelasModule, ImpressaoModule, EntregasModule, FarmaerpModule], controllers: [ConfiguracaoPedidosController, VendasController, LojaController, PainelPedidosController], providers: [ConfiguracaoPedidosService, LojaService, CepService, PainelPedidosService, VendasService] })
 export class PedidosModule {}

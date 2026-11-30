@@ -1,9 +1,14 @@
 import { randomBytes } from 'node:crypto';
 import { BadRequestException, Body, Controller, Delete, Get, Injectable, Logger, OnApplicationBootstrap, OnModuleDestroy, Post, Put } from '@nestjs/common';
 import { Prisma } from '@prisma/client';
-import { IsArray, IsBoolean, IsInt, IsObject, IsOptional, IsString, IsUUID, MaxLength } from 'class-validator';
+import { IsArray, IsBoolean, IsIn, IsInt, IsObject, IsOptional, IsString, IsUUID, MaxLength, ValidateIf } from 'class-validator';
 import {
   AGENDAMENTO_PADRAO,
+  COLUNAS_CATALOGO_FARMAERP,
+  COLUNAS_PRODUTO_FARMAERP,
+  FONTES_PEDIDOS,
+  type FontePedidos,
+  type Registro,
   MAX_DESCONTO_VENDEDOR_PERCENTUAL,
   caminhoLogoDaLoja,
   LOGO_LOJA_MAXIMO_BYTES,
@@ -34,6 +39,8 @@ import type { UsuarioRequisicao } from '../auth/usuario-requisicao';
 import { AuditoriaService } from '../auditoria/auditoria.service';
 import { BanidosService } from '../banidos/banidos.service';
 import { ConsultasService } from '../consultas/consultas.service';
+import { ProdutosFarmaerpService } from '../farmaerp/produtos';
+import { CatalogoService } from '../posts/catalogo.service';
 import { pedeParametros } from '../impressao/agendamentos.service';
 import { PrismaService } from '../prisma/prisma.service';
 import { FotosProdutoTelaService } from '../telas/fotos';
@@ -51,6 +58,11 @@ class SalvarConfiguracaoPedidosDto {
   @IsBoolean()
   ativo: boolean;
 
+  @IsOptional()
+  @IsIn(FONTES_PEDIDOS, { message: 'Fonte dos produtos inválida.' })
+  fonte?: FontePedidos;
+
+  @ValidateIf((o: SalvarConfiguracaoPedidosDto) => o.fonte !== 'FARMAERP')
   @IsUUID('all', { message: 'Escolha a consulta.' })
   consultaId: string;
 
@@ -75,6 +87,11 @@ class LogoDto {
 }
 
 class PreviaCatalogoDto {
+  @IsOptional()
+  @IsIn(FONTES_PEDIDOS, { message: 'Fonte dos produtos inválida.' })
+  fonte?: FontePedidos;
+
+  @ValidateIf((o: PreviaCatalogoDto) => o.fonte !== 'FARMAERP')
   @IsUUID('all', { message: 'Escolha a consulta.' })
   consultaId: string;
 
@@ -127,6 +144,11 @@ function configLimpa(c: Partial<ConfigPedidos>): ConfigPedidos {
   };
 }
 
+/** Fonte FarmaERP: as colunas são as do contrato e o detalhe só aceita as que ele manda. */
+function comColunasFarmaerp(c: ConfigPedidos): ConfigPedidos {
+  return { ...c, ...COLUNAS_CATALOGO_FARMAERP, camposDetalhe: c.camposDetalhe.filter((d) => COLUNAS_PRODUTO_FARMAERP.includes(d.coluna)) };
+}
+
 const horarioLimpo = (h: HorarioFuncionamento): HorarioFuncionamento => h.map((dia) => dia.map((p) => ({ inicio: p.inicio, fim: p.fim })));
 
 /** Curto o bastante para digitar, longo o bastante para não adivinhar: 72 bits. */
@@ -144,7 +166,25 @@ export class ConfiguracaoPedidosService implements OnApplicationBootstrap, OnMod
     private readonly consultas: ConsultasService,
     private readonly banidos: BanidosService,
     private readonly fotos: FotosProdutoTelaService,
+    private readonly produtosFarmaerp: ProdutosFarmaerpService,
+    private readonly catalogo: CatalogoService,
   ) {}
+
+  /**
+   * Linhas de produtos da fonte escolhida. Do FarmaERP, avisa o catálogo dos códigos de barras como
+   * a consulta faz (`ConsultasService.executar`): é o que cadastra o código novo lá e traz a foto.
+   */
+  private async lerProdutos(empresaId: string, fonte: string, consultaId: string | null, usuarioId: string | null): Promise<{ colunas: string[]; registros: Registro[] }> {
+    if (fonte === 'FARMAERP') {
+      const registros = await this.produtosFarmaerp.ler(empresaId);
+      this.catalogo.avisarConsulta(empresaId, { colunas: [{ nome: 'codigo_barras', tipo: 'text' }] as never, linhas: registros.map((x) => [x.codigo_barras ?? null]) });
+      return { colunas: COLUNAS_PRODUTO_FARMAERP, registros };
+    }
+    if (!consultaId) throw new Error('A consulta do catálogo foi excluída. Escolha outra.');
+    if (!usuarioId) throw new Error('O usuário responsável foi removido ou desativado: salve a configuração de novo.');
+    const r = await this.consultas.executar(empresaId, consultaId, usuarioId, {}, LIMITE_LINHAS_CATALOGO);
+    return { colunas: r.colunas.map((x) => x.nome), registros: linhasParaRegistros(r.colunas, r.linhas) };
+  }
 
   onApplicationBootstrap() {
     this.relogio = setInterval(() => void this.verificar(), INTERVALO_VERIFICACAO_MS);
@@ -161,17 +201,20 @@ export class ConfiguracaoPedidosService implements OnApplicationBootstrap, OnMod
     const [c, empresa, marca] = await Promise.all([
       this.prisma.configuracaoPedidos.findUnique({
         where: { empresaId },
-        select: { codigoLink: true, logoEm: true, ativo: true, consultaId: true, config: true, intervaloMinutos: true, validadeMinutos: true, quantidadeItens: true, dadosEm: true, erro: true, consulta: { select: { nome: true } }, responsavel: { select: { nome: true } } },
+        select: { codigoLink: true, logoEm: true, ativo: true, fonte: true, consultaId: true, config: true, intervaloMinutos: true, validadeMinutos: true, quantidadeItens: true, dadosEm: true, erro: true, consulta: { select: { nome: true } }, responsavel: { select: { nome: true } } },
       }),
       this.prisma.empresa.findUnique({ where: { id: empresaId }, select: { horarioFuncionamento: true } }),
       this.prisma.marcaPost.findUnique({ where: { empresaId }, select: { chaveCatalogoCifrada: true } }),
     ]);
+    const farmaerpDisponivel = await this.produtosFarmaerp.disponivel(empresaId);
     const catalogoSemChave = !!config().catalogoUrl && !marca?.chaveCatalogoCifrada;
     const horario = (empresa?.horarioFuncionamento as HorarioFuncionamento | null) ?? horarioVazio();
     if (!c) {
-      return { codigoLink: null, logo: null, ativo: false, consultaId: null, consultaNome: null, config: CONFIG_PEDIDOS_PADRAO, intervaloMinutos: 15, validadeMinutos: 120, horario, situacao: 'DESLIGADO', quantidadeItens: 0, dadosEm: null, erro: null, responsavelNome: null, catalogoSemChave };
+      return { fonte: 'CONSULTA', farmaerpDisponivel, codigoLink: null, logo: null, ativo: false, consultaId: null, consultaNome: null, config: CONFIG_PEDIDOS_PADRAO, intervaloMinutos: 15, validadeMinutos: 120, horario, situacao: 'DESLIGADO', quantidadeItens: 0, dadosEm: null, erro: null, responsavelNome: null, catalogoSemChave };
     }
     return {
+      fonte: c.fonte === 'FARMAERP' ? 'FARMAERP' : 'CONSULTA',
+      farmaerpDisponivel,
       codigoLink: c.codigoLink,
       logo: c.logoEm ? caminhoLogoDaLoja(c.codigoLink, c.logoEm.getTime()) : null,
       ativo: c.ativo,
@@ -246,11 +289,16 @@ export class ConfiguracaoPedidosService implements OnApplicationBootstrap, OnMod
   }
 
   async salvar(empresaId: string, dto: SalvarConfiguracaoPedidosDto, usuarioId: string): Promise<ConfiguracaoPedidosResumo> {
-    const config = configLimpa(dto.config ?? {});
+    const fonte: FontePedidos = dto.fonte === 'FARMAERP' ? 'FARMAERP' : 'CONSULTA';
+    const config = fonte === 'FARMAERP' ? comColunasFarmaerp(configLimpa(dto.config ?? {})) : configLimpa(dto.config ?? {});
     const problema = problemaNaConfigPedidos(config) ?? problemaNosPrazosPedidos(dto.intervaloMinutos, dto.validadeMinutos) ?? problemaNoHorario(dto.horario);
     if (problema) throw new BadRequestException(problema);
-    const consulta = await this.consultaUtil(empresaId, dto.consultaId);
-    await this.conferirColunas(empresaId, consulta, config, usuarioId);
+    if (fonte === 'FARMAERP') {
+      if (!(await this.produtosFarmaerp.disponivel(empresaId))) throw new BadRequestException('Para usar os produtos do FarmaERP, complete a integração em Entregas › Integração (chave, filial e endereço).');
+    } else {
+      const consulta = await this.consultaUtil(empresaId, dto.consultaId);
+      await this.conferirColunas(empresaId, consulta, config, usuarioId);
+    }
     // A impressora é da empresa e fala ESC/POS: a folha é um cupom de térmica.
     if (config.impressoraFolhaId) {
       const ok = await this.prisma.impressora.count({ where: { id: config.impressoraFolhaId, empresaId, ativo: true, linguagem: 'ESCPOS' } });
@@ -259,7 +307,8 @@ export class ConfiguracaoPedidosService implements OnApplicationBootstrap, OnMod
     const horario = horarioLimpo(dto.horario);
     const dados = {
       ativo: dto.ativo,
-      consultaId: dto.consultaId,
+      fonte,
+      consultaId: fonte === 'FARMAERP' ? null : dto.consultaId,
       config: config as unknown as Prisma.InputJsonValue,
       intervaloMinutos: dto.intervaloMinutos,
       validadeMinutos: dto.validadeMinutos,
@@ -270,7 +319,7 @@ export class ConfiguracaoPedidosService implements OnApplicationBootstrap, OnMod
     await this.prisma.$transaction(async (tx) => {
       await tx.configuracaoPedidos.upsert({ where: { empresaId }, create: { empresaId, codigoLink: novoCodigoLink(), ...dados }, update: dados });
       await tx.empresa.update({ where: { id: empresaId }, data: { horarioFuncionamento: horario as unknown as Prisma.InputJsonValue } });
-      await this.auditoria.registrar({ empresaId, usuarioId, acao: 'pedido.configurar', entidade: 'ConfiguracaoPedidos', entidadeId: empresaId, detalhes: { ativo: dto.ativo, consultaId: dto.consultaId } }, tx);
+      await this.auditoria.registrar({ empresaId, usuarioId, acao: 'pedido.configurar', entidade: 'ConfiguracaoPedidos', entidadeId: empresaId, detalhes: { ativo: dto.ativo, fonte, consultaId: fonte === 'FARMAERP' ? null : dto.consultaId } }, tx);
     });
     if (dto.ativo) await this.atualizarDados(empresaId);
     return this.obter(empresaId);
@@ -311,13 +360,21 @@ export class ConfiguracaoPedidosService implements OnApplicationBootstrap, OnMod
   }
 
   async previa(empresaId: string, dto: PreviaCatalogoDto, usuarioId: string): Promise<PreviaCatalogo> {
-    await this.consultaUtil(empresaId, dto.consultaId);
-    const r = await this.consultas.executar(empresaId, dto.consultaId, usuarioId, {}, LIMITE_LINHAS_CATALOGO);
+    const farmaerp = dto.fonte === 'FARMAERP';
+    if (!farmaerp) await this.consultaUtil(empresaId, dto.consultaId);
+    let lidos: { colunas: string[]; registros: Registro[] };
+    try {
+      lidos = await this.lerProdutos(empresaId, farmaerp ? 'FARMAERP' : 'CONSULTA', farmaerp ? null : dto.consultaId, usuarioId);
+    } catch (e) {
+      if (farmaerp) throw new BadRequestException((e as Error).message);
+      throw e;
+    }
     const banidos = await this.banidos.conjunto(empresaId);
-    const todos = linhasParaRegistros(r.colunas, r.linhas);
+    const todos = lidos.registros;
     const registros = todos.filter((x) => !registroBanido(x, banidos));
-    const colunas = r.colunas.map((c) => c.nome);
-    const col = configLimpa((dto.colunas ?? {}) as Partial<ConfigPedidos>);
+    const colunas = lidos.colunas;
+    const lida = configLimpa((dto.colunas ?? {}) as Partial<ConfigPedidos>);
+    const col = farmaerp ? comColunasFarmaerp(lida) : lida;
     const pronto = col.colunaCodigo && col.colunaNome && col.colunaPreco;
     const resultado = pronto ? itensDoCatalogo(registros, col) : { itens: [], descartados: 0, semEstoque: 0, repetidos: 0, cortados: 0 };
     // Com os dados do catálogo, mostra como fica com o que já foi conferido (a prévia não gasta buscas).
@@ -354,18 +411,18 @@ export class ConfiguracaoPedidosService implements OnApplicationBootstrap, OnMod
 
   /** Falhou: guarda o motivo e mantém a cópia anterior, que sai do ar ao vencer. */
   async atualizarDados(empresaId: string, reverSemFoto = false): Promise<void> {
-    const c = await this.prisma.configuracaoPedidos.findUnique({ where: { empresaId }, select: { consultaId: true, config: true, responsavelId: true, responsavel: { select: { ativo: true } } } });
+    const c = await this.prisma.configuracaoPedidos.findUnique({ where: { empresaId }, select: { fonte: true, consultaId: true, config: true, responsavelId: true, responsavel: { select: { ativo: true } } } });
     if (!c) return;
     try {
-      if (!c.consultaId) throw new Error('A consulta do catálogo foi excluída. Escolha outra.');
-      if (!c.responsavelId || !c.responsavel?.ativo) throw new Error('O usuário responsável foi removido ou desativado: salve a configuração de novo.');
-      const r = await this.consultas.executar(empresaId, c.consultaId, c.responsavelId, {}, LIMITE_LINHAS_CATALOGO);
+      const farmaerp = c.fonte === 'FARMAERP';
+      const lidos = await this.lerProdutos(empresaId, c.fonte, c.consultaId, c.responsavelId && c.responsavel?.ativo ? c.responsavelId : null);
       const banidos = await this.banidos.conjunto(empresaId);
-      const registros = linhasParaRegistros(r.colunas, r.linhas).filter((x) => !registroBanido(x, banidos));
-      const cfg = { ...CONFIG_PEDIDOS_PADRAO, ...(c.config as unknown as ConfigPedidos) };
+      const registros = lidos.registros.filter((x) => !registroBanido(x, banidos));
+      const salvo = { ...CONFIG_PEDIDOS_PADRAO, ...(c.config as unknown as ConfigPedidos) };
+      const cfg = farmaerp ? comColunasFarmaerp(salvo) : salvo;
       const { itens } = itensDoCatalogo(registros, cfg);
       // Sem nada aproveitável não é "produtos novos": apagar o catálogo por um erro de coluna seria pior que esperar a validade.
-      if (itens.length === 0) throw new Error('A consulta não trouxe nenhum produto com código, nome, preço e estoque.');
+      if (itens.length === 0) throw new Error(farmaerp ? 'O FarmaERP não mandou nenhum produto com código, nome, preço e estoque.' : 'A consulta não trouxe nenhum produto com código, nome, preço e estoque.');
       // O preço nunca espera o catálogo: entra com o que já está guardado, e o resto chega depois.
       const { itens: publicados, faltam } = await this.comCatalogo(empresaId, itens, cfg, reverSemFoto);
       const dadosEm = new Date();

@@ -1184,6 +1184,8 @@ model ConfiguracaoPedidos {
   ativo                Boolean   @default(false)
   /// O código do link público (/loja/<codigo>). Trocar invalida o link antigo.
   codigoLink           String    @unique @map("codigo_link")
+  /// De onde vêm os produtos: CONSULTA (consulta_id) ou FARMAERP (API do FarmaERP, colunas fixas).
+  fonte                String    @default("CONSULTA")
   /// Consulta excluída: a cópia vence e o catálogo sai do ar sozinho.
   consultaId           String?   @map("consulta_id") @db.Uuid
   /// ConfigPedidos de packages/shared.
