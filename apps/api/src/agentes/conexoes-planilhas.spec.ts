@@ -147,7 +147,8 @@ describe('Conexão com a API do FarmaERP', () => {
     expect(f.lerGuardada).toHaveBeenCalledWith(EMPRESA);
     expect(r.resultado.colunas.find((c) => c.nome === 'preco')).toEqual({ nome: 'preco', tipo: 'NUMERIC' });
     expect(r.resultado.linhas).toHaveLength(1);
-    expect(r.resultado.linhas[0][2]).toBe('Dipirona 500 mg');
+    // O código de barras principal vai em codigo; o interno em codigo_interno.
+    expect(r.resultado.linhas[0].slice(0, 4)).toEqual(['7890000000001', '7890000000001', '10', 'Dipirona 500 mg']);
     const todos = await servico.lerPlanilha(EMPRESA, 'c1', { arquivo: 'produtos', aba: null, termo: null, limiteLinhas: 1 });
     expect(todos.resultado).toMatchObject({ truncado: true });
     await expect(servico.lerPlanilha(EMPRESA, 'c1', { arquivo: 'outro.xlsx', aba: null, termo: null, limiteLinhas: 1 })).rejects.toThrow(/só tem/);

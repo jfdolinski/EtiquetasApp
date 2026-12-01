@@ -21,8 +21,13 @@ senha, e usa a chave, o ID da filial e o endereço da integração. Só pode hav
 
 - **Consultas:** a consulta nessa conexão não tem SQL. O "arquivo" é sempre a lista de produtos da
   filial (`produtos`). As colunas são fixas e gravadas ao salvar, mesmo com o FarmaERP fora do ar:
-  `codigo`, `codigo_barras`, `nome`, `preco`, `preco_de`, `unidade`, `categoria`, `estoque`,
-  `fabricante` e `principio_ativo`.
+  `codigo`, `codigo_barras`, `codigo_interno`, `nome`, `preco`, `preco_de`, `unidade`, `categoria`,
+  `estoque`, `fabricante` e `principio_ativo`.
+- **Código:** `codigo` é o código de barras principal (`barcode`). É ele que a chave da etiqueta, a
+  busca, os banidos, os posts, as telas e o catálogo usam. O código interno do FarmaERP fica em
+  `codigo_interno` e só vai para `codigo` quando o produto não tem código de barras
+  (`COLUNAS_CONEXAO_FARMAERP`). Os Pedidos com fonte FarmaERP seguem com o código interno, que
+  volta ao caixa nos itens do pedido.
 - **Filtro:** a consulta pode trazer só uma parte da filial (`consultas_sql.filtro_farmaerp`,
   `filtroLimpoFarmaerp`, `aplicarFiltroFarmaerp`):
   - em promoção (`preco_de` maior que `preco`);

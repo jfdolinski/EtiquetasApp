@@ -13,7 +13,7 @@ import {
   statusParaFarmaerp,
   urlDoWebhookFarmaerp,
   vendaDaEntrega,
-  type EntregaFarmaerp, problemaNoCnpjFarmaerp, lerAvisoDoFarmaerp , paginaDeProdutosFarmaerp, erroDosProdutosFarmaerp, urlDosProdutosFarmaerp, problemaNoAndamentoFarmaerp, problemaNaTaxaFarmaerp, comCategoriaGeral, vendaDaEntrega, observacaoDaEntrega, problemaNaEntregaFarmaerp, textoDoPagamentoFarmaerp, agendamentoDaVenda, romaneioParaFarmaerp, estadoDoAviso, erroDeRedirecionamentoFarmaerp, pedidoNoCaixaFarmaerp, situacaoMudaPeloCaixa, lerAndamentoDoPedidoFarmaerp, itensDoCaixa, mudancasDoCaixa, notaDoPedido, tabelaDosProdutosFarmaerp, COLUNAS_PRODUTO_FARMAERP, COLUNAS_RESULTADO_FARMAERP, filtroLimpoFarmaerp, aplicarFiltroFarmaerp, MAX_CODIGOS_FILTRO_FARMAERP } from './farmaerp';
+  type EntregaFarmaerp, problemaNoCnpjFarmaerp, lerAvisoDoFarmaerp , paginaDeProdutosFarmaerp, erroDosProdutosFarmaerp, urlDosProdutosFarmaerp, problemaNoAndamentoFarmaerp, problemaNaTaxaFarmaerp, comCategoriaGeral, vendaDaEntrega, observacaoDaEntrega, problemaNaEntregaFarmaerp, textoDoPagamentoFarmaerp, agendamentoDaVenda, romaneioParaFarmaerp, estadoDoAviso, erroDeRedirecionamentoFarmaerp, pedidoNoCaixaFarmaerp, situacaoMudaPeloCaixa, lerAndamentoDoPedidoFarmaerp, itensDoCaixa, mudancasDoCaixa, notaDoPedido, COLUNAS_CATALOGO_FARMAERP, tabelaDosProdutosFarmaerp, COLUNAS_PRODUTO_FARMAERP, COLUNAS_RESULTADO_FARMAERP, filtroLimpoFarmaerp, aplicarFiltroFarmaerp, MAX_CODIGOS_FILTRO_FARMAERP } from './farmaerp';
 
 const entrega = (e: Partial<EntregaFarmaerp> = {}): EntregaFarmaerp => ({
   id: '0195f3a0-0000-7000-8000-000000000001',
@@ -363,10 +363,15 @@ describe('conexão do FarmaERP: tabela e filtro da consulta', () => {
     { codigo: '12', codigo_barras: null, nome: 'Gaze', preco: 3.5, preco_de: 3, unidade: null, categoria: 'higiene', estoque: 2, fabricante: null, principio_ativo: null },
   ];
 
-  it('vira tabela com as colunas fixas, preço e estoque como número', () => {
+  it('vira tabela com o código de barras em codigo, o interno à parte; preço e estoque como número', () => {
     const t = tabelaDosProdutosFarmaerp(produtos);
-    expect(t.colunas).toEqual(COLUNAS_PRODUTO_FARMAERP);
-    expect(t.linhas[0]).toEqual(['10', '7890000000001', 'Dipirona', 12.9, 15, 'CX', 'Analgésicos', 50, null, null]);
+    expect(t.colunas).toEqual(['codigo', 'codigo_barras', 'codigo_interno', ...COLUNAS_PRODUTO_FARMAERP.filter((c) => c !== 'codigo' && c !== 'codigo_barras')]);
+    expect(t.linhas[0]).toEqual(['7890000000001', '7890000000001', '10', 'Dipirona', 12.9, 15, 'CX', 'Analgésicos', 50, null, null]);
+    // Sem código de barras, o interno fica no lugar (a etiqueta continua tendo chave).
+    expect(t.linhas[2].slice(0, 3)).toEqual(['12', null, '12']);
+    // Os Pedidos continuam com o código interno.
+    expect(COLUNAS_CATALOGO_FARMAERP.colunaCodigo).toBe('codigo');
+    expect(paginaDeProdutosFarmaerp({ products: [{ code: '10', barcode: '789', name: 'X', price: '1' }], next_cursor: null }).registros[0]).toMatchObject({ codigo: '10', codigo_barras: '789' });
     expect(COLUNAS_RESULTADO_FARMAERP.find((c) => c.nome === 'estoque')).toEqual({ nome: 'estoque', tipo: 'NUMERIC' });
     expect(COLUNAS_RESULTADO_FARMAERP.find((c) => c.nome === 'nome')).toEqual({ nome: 'nome', tipo: 'TEXT' });
   });

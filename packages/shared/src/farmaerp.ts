@@ -707,24 +707,38 @@ export function mudancasDoCaixa(antes: { itens: ItemConferido[]; taxaCentavos: n
 }
 
 /**
- * Produtos do FarmaERP como tabela de planilha, com as colunas fixas na ordem de `CAMPOS_PRODUTO_FARMAERP`:
- * é assim que a conexão "API do FarmaERP" (Bancos de dados) entrega os produtos às consultas.
+ * Colunas da conexão "API do FarmaERP" (Conexões de dados). `codigo` é o código de barras principal
+ * (o `barcode` do FarmaERP), porque é ele que chave da etiqueta, busca, banidos, posts, telas e o
+ * catálogo usam; o código interno fica em `codigo_interno` e só entra em `codigo` quando o produto
+ * não tem código de barras. Os Pedidos não passam por aqui: lá o código continua o interno, que volta
+ * ao caixa do FarmaERP.
  */
+export const COLUNAS_CONEXAO_FARMAERP: { nome: string; tipo: string }[] = [
+  { nome: 'codigo', tipo: 'TEXT' },
+  { nome: 'codigo_barras', tipo: 'TEXT' },
+  { nome: 'codigo_interno', tipo: 'TEXT' },
+  ...Object.entries(CAMPOS_PRODUTO_FARMAERP)
+    .filter(([, coluna]) => coluna !== 'codigo' && coluna !== 'codigo_barras')
+    .map(([campo, coluna]) => ({ nome: coluna, tipo: DECIMAIS.has(campo) ? 'NUMERIC' : 'TEXT' })),
+];
+
+/** Mesmo nome de antes: as colunas da conexão, com o tipo fixo (preços e estoque são números mesmo sem produto). */
+export const COLUNAS_RESULTADO_FARMAERP = COLUNAS_CONEXAO_FARMAERP;
+
+/** Produtos do FarmaERP como tabela de planilha, nas colunas de `COLUNAS_CONEXAO_FARMAERP`. */
 export function tabelaDosProdutosFarmaerp(registros: Registro[]): { colunas: string[]; linhas: (string | number | null)[][] } {
+  const valor = (v: unknown) => (typeof v === 'number' || typeof v === 'string' ? v : null);
   return {
-    colunas: [...COLUNAS_PRODUTO_FARMAERP],
-    linhas: registros.map((r) => COLUNAS_PRODUTO_FARMAERP.map((c) => {
-      const v = r[c];
-      return typeof v === 'number' || typeof v === 'string' ? v : null;
-    })),
+    colunas: COLUNAS_CONEXAO_FARMAERP.map((c) => c.nome),
+    linhas: registros.map((r) =>
+      COLUNAS_CONEXAO_FARMAERP.map(({ nome }) => {
+        if (nome === 'codigo') return valor(r.codigo_barras) ?? valor(r.codigo);
+        if (nome === 'codigo_interno') return valor(r.codigo);
+        return valor(r[nome]);
+      }),
+    ),
   };
 }
-
-/** As colunas da conexão do FarmaERP, com o tipo fixo: preços e estoque são números mesmo sem produto. */
-export const COLUNAS_RESULTADO_FARMAERP: { nome: string; tipo: string }[] = Object.entries(CAMPOS_PRODUTO_FARMAERP).map(([campo, coluna]) => ({
-  nome: coluna,
-  tipo: DECIMAIS.has(campo) ? 'NUMERIC' : 'TEXT',
-}));
 
 // Filtro da consulta do FarmaERP -------------------------------------------------------------
 

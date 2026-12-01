@@ -279,7 +279,7 @@ function Formulario({ consulta, conexoes }: { consulta: ConsultaSqlResumo | null
           {farmaerp ? (
             <div className="space-y-3 rounded-md border border-slate-200 bg-white p-3" data-testid="consulta-farmaerp">
               <p className="text-sm text-slate-600">
-                Os produtos vêm da filial configurada em Entregas › Integração, com as colunas fixas: codigo, codigo_barras, nome, preco, preco_de, unidade, categoria, estoque, fabricante e principio_ativo. A lista é guardada por 5 minutos. Na etiqueta avulsa, no aplicativo e nos posts, a busca procura o código exato ou parte do nome.
+                Os produtos vêm da filial configurada em Entregas › Integração, com as colunas fixas: codigo (o código de barras principal; o interno só quando o produto não tem código de barras), codigo_barras, codigo_interno, nome, preco, preco_de, unidade, categoria, estoque, fabricante e principio_ativo. A lista é guardada por 5 minutos. Na etiqueta avulsa, no aplicativo e nos posts, a busca procura o código exato ou parte do nome.
               </p>
               <p className="text-xs text-slate-500">{MENSAGEM_FARMAERP_SEM_LISTA}</p>
               <fieldset className="space-y-2">

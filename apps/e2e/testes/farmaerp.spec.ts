@@ -738,7 +738,8 @@ test('Conexão com a API do FarmaERP: avulsa, posts e telas buscam os produtos d
   try {
     const { emp } = await lojaFarmaerp();
     const t = emp.adminToken;
-    expect((await pedir('PUT', '/entregas/farmaerp', { token: t, corpo: { filialId: randomUUID(), apiUrl: 'https://erp.exemplo.com.br', chamarAutomatico: true } })).status).toBe(200);
+    const filialId = randomUUID();
+    expect((await pedir('PUT', '/entregas/farmaerp', { token: t, corpo: { filialId, apiUrl: 'https://erp.exemplo.com.br', chamarAutomatico: true } })).status).toBe(200);
     await sql(`UPDATE integracoes_farmaerp SET api_url = $2 WHERE empresa_id = $1`, [emp.id, `http://localhost:${PORTA}`]);
 
     // Conexão sem agente, uma por empresa; testar lê na hora.
@@ -756,7 +757,7 @@ test('Conexão com a API do FarmaERP: avulsa, posts e telas buscam os produtos d
     const busca = await pedir('POST', '/consultas', { token: t, corpo: { conexaoId: conexao.j.id, arquivo: 'produtos', nome: 'Produtos FarmaERP', finalidade: 'BUSCA_PRODUTO' } });
     expect(busca.status, JSON.stringify(busca.j)).toBe(201);
     expect(busca.j.consulta).toMatchObject({ arquivo: 'produtos', sql: '', filtroFarmaerp: null, camposDesatualizados: false });
-    expect(busca.j.consulta.campos.map((c: { nome: string }) => c.nome)).toEqual(['codigo', 'codigo_barras', 'nome', 'preco', 'preco_de', 'unidade', 'categoria', 'estoque', 'fabricante', 'principio_ativo']);
+    expect(busca.j.consulta.campos.map((c: { nome: string }) => c.nome)).toEqual(['codigo', 'codigo_barras', 'codigo_interno', 'nome', 'preco', 'preco_de', 'unidade', 'categoria', 'estoque', 'fabricante', 'principio_ativo']);
 
     // Ofertas: só a promoção, para a tela.
     const ofertas = await pedir('POST', '/consultas', { token: t, corpo: { conexaoId: conexao.j.id, arquivo: 'produtos', nome: 'Ofertas FarmaERP', finalidade: 'OUTRA', filtroFarmaerp: { promocao: true } } });
@@ -775,7 +776,7 @@ test('Conexão com a API do FarmaERP: avulsa, posts e telas buscam os produtos d
     expect(avulsa.j.find((m: { id: string }) => m.id === modelo.j.id).parametros).toEqual(['busca']);
     const porCodigo = await pedir('POST', '/avulsa/buscar', { token: t, corpo: { modeloId: modelo.j.id, parametros: { busca: '7891000100103' } } });
     expect(porCodigo.status, JSON.stringify(porCodigo.j)).toBe(200);
-    expect(porCodigo.j.registros).toEqual([expect.objectContaining({ codigo: '11', nome: 'Soro fisiológico', preco: 7.5, estoque: 0 })]);
+    expect(porCodigo.j.registros).toEqual([expect.objectContaining({ codigo: '7891000100103', codigo_interno: '11', nome: 'Soro fisiológico', preco: 7.5, estoque: 0 })]);
     const porNome = await pedir('POST', '/avulsa/buscar', { token: t, corpo: { modeloId: modelo.j.id, parametros: { busca: 'gaze' } } });
     expect(porNome.j.registros.map((r: { nome: string }) => r.nome)).toEqual(['Gaze estéril']);
 
@@ -791,7 +792,7 @@ test('Conexão com a API do FarmaERP: avulsa, posts e telas buscam os produtos d
     expect(previa.j.itens[0].precoDe).toBeTruthy();
 
     // A lista fica guardada por 5 minutos: o testar leu uma vez, e as buscas usaram a guardada.
-    expect(lidas).toHaveLength(1);
+    expect(lidas.filter((u) => u.includes(filialId))).toHaveLength(1);
 
     // Site: a conexão aparece sem agente, e o editor mostra e grava o filtro.
     const erros: string[] = [];
