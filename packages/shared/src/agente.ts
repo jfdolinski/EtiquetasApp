@@ -31,10 +31,13 @@ export function erpUsaBanco(tipo: TipoErp): tipo is TipoBanco {
   return tipo !== 'API';
 }
 
-/** Conexão: banco com SQL ou pasta de planilhas (no computador do agente ou no Google Drive). */
-export type TipoConexao = TipoBanco | 'PASTA' | 'GOOGLE_DRIVE';
+/**
+ * Conexão: banco com SQL, pasta de planilhas (no computador do agente ou no Google Drive) ou a API do
+ * FarmaERP (produtos da filial pela integração de Entregas › Integração; sem agente nem senha).
+ */
+export type TipoConexao = TipoBanco | 'PASTA' | 'GOOGLE_DRIVE' | 'FARMAERP';
 
-export const TIPOS_CONEXAO: readonly TipoConexao[] = [...TIPOS_BANCO, 'PASTA', 'GOOGLE_DRIVE'];
+export const TIPOS_CONEXAO: readonly TipoConexao[] = [...TIPOS_BANCO, 'PASTA', 'GOOGLE_DRIVE', 'FARMAERP'];
 
 export const ROTULO_TIPO_CONEXAO: Record<TipoConexao, string> = {
   POSTGRES: 'PostgreSQL',
@@ -42,12 +45,24 @@ export const ROTULO_TIPO_CONEXAO: Record<TipoConexao, string> = {
   SQLSERVER: 'SQL Server',
   PASTA: 'Excel/CSV em pasta do computador',
   GOOGLE_DRIVE: 'Google Drive',
+  FARMAERP: 'API do FarmaERP (produtos da filial)',
 };
 
-/** Banco com SQL. O resto é fonte de planilhas: consulta aponta para arquivo e aba. */
+/** Banco com SQL. O resto funciona como planilha: a consulta aponta para arquivo e aba, e `{param.busca}` filtra. */
 export function ehConexaoSql(tipo: TipoConexao): tipo is TipoBanco {
-  return tipo !== 'PASTA' && tipo !== 'GOOGLE_DRIVE';
+  return (TIPOS_BANCO as readonly string[]).includes(tipo);
 }
+
+/** Na conexão do FarmaERP há um só "arquivo": a lista de produtos da filial. */
+export const ARQUIVO_PRODUTOS_FARMAERP = 'produtos';
+export const NOME_ARQUIVO_PRODUTOS_FARMAERP = 'Produtos da filial (FarmaERP)';
+
+/**
+ * A API do FarmaERP só manda a lista inteira de produtos (sem "alterados desde"): serve para buscar
+ * (avulsa, posts, editor) e para as telas, mas não para a lista do dia nem para agendamentos.
+ */
+export const MENSAGEM_FARMAERP_SEM_LISTA =
+  'A API do FarmaERP manda só a lista inteira de produtos, sem os alterados do dia: use a conexão do FarmaERP para buscar produtos (etiqueta avulsa, posts, telas), não para a lista do dia nem para agendamentos.';
 
 export const PORTA_PADRAO_BANCO: Record<TipoBanco, number> = {
   POSTGRES: 5432,

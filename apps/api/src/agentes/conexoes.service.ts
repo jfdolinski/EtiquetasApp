@@ -9,15 +9,21 @@ import {
 } from '@nestjs/common';
 import { Prisma } from '@prisma/client';
 import {
+  aplicarFiltroFarmaerp,
+  ARQUIVO_PRODUTOS_FARMAERP,
   colunasDaTabela,
+  COLUNAS_RESULTADO_FARMAERP,
   ehConexaoSql,
   ErroPlanilha,
   filtrarTabela,
   lerChaveDrive,
+  NOME_ARQUIVO_PRODUTOS_FARMAERP,
+  tabelaDosProdutosFarmaerp,
   pastaDriveDoLink,
   tabelaDeLinhas,
   type ArquivoPlanilha,
   type ConexaoBancoResumo,
+  type FiltroProdutosFarmaerp,
   type LeituraPlanilha,
   type OpcoesConexao,
   type ResultadoConsulta,
@@ -28,6 +34,7 @@ import {
 import { AuditoriaService } from '../auditoria/auditoria.service';
 import { config } from '../config';
 import { cifrar, decifrar } from '../cripto';
+import { ProdutosFarmaerpService } from '../farmaerp/produtos';
 import { ehViolacaoUnica } from '../prisma/erros';
 import { PrismaService } from '../prisma/prisma.service';
 import { AgentesGateway } from './agentes.gateway';
@@ -64,6 +71,7 @@ export class ConexoesService {
     private readonly auditoria: AuditoriaService,
     private readonly gateway: AgentesGateway,
     private readonly drive: GoogleDriveService,
+    private readonly produtosFarmaerp: ProdutosFarmaerpService,
   ) {}
 
   async listar(empresaId: string): Promise<ConexaoBancoResumo[]> {
@@ -72,7 +80,10 @@ export class ConexoesService {
   }
 
   async criar(empresaId: string, dto: CriarConexaoDto, autorId: string): Promise<ConexaoBancoResumo> {
-    if (dto.tipo !== 'GOOGLE_DRIVE') await this.exigirAgenteDaEmpresa(empresaId, dto.agenteId!);
+    if (usaAgente(dto.tipo)) await this.exigirAgenteDaEmpresa(empresaId, dto.agenteId!);
+    if (dto.tipo === 'FARMAERP' && (await this.prisma.conexaoBanco.count({ where: { empresaId, tipo: 'FARMAERP' } }))) {
+      throw new ConflictException('A empresa já tem uma conexão com a API do FarmaERP: use a mesma em todas as consultas.');
+    }
     const { senha, opcoes, ...entrada } = dto;
     const resto = camposDoTipo(dto.tipo, entrada, senha);
     try {
@@ -108,7 +119,7 @@ export class ConexoesService {
     if (dto.tipo && dto.tipo !== atual.tipo && !(ehConexaoSql(dto.tipo) && ehConexaoSql(atual.tipo))) {
       throw new BadRequestException('Não é possível trocar entre banco e planilhas: crie outra conexão.');
     }
-    if (dto.agenteId && dto.agenteId !== atual.agenteId && atual.tipo !== 'GOOGLE_DRIVE') await this.exigirAgenteDaEmpresa(empresaId, dto.agenteId);
+    if (dto.agenteId && dto.agenteId !== atual.agenteId && usaAgente(atual.tipo)) await this.exigirAgenteDaEmpresa(empresaId, dto.agenteId);
 
     const { senha, opcoes, ...entrada } = dto;
     const resto = ehConexaoSql(atual.tipo) ? entrada : parcialPlanilha(atual.tipo, entrada, senha);
@@ -162,6 +173,11 @@ export class ConexoesService {
 
   async testar(empresaId: string, id: string): Promise<ResultadoTesteConexao> {
     const conexao = await this.buscar(empresaId, id);
+    if (conexao.tipo === 'FARMAERP') {
+      const inicio = Date.now();
+      const produtos = await this.lerFarmaerp(empresaId, true);
+      return { ok: true, versaoServidor: `${produtos.length} produto(s) na filial do FarmaERP`, duracaoMs: Date.now() - inicio };
+    }
     if (conexao.tipo === 'GOOGLE_DRIVE') {
       const inicio = Date.now();
       const arquivos = await this.drive.listar(this.chaveDrive(conexao), conexao.banco);
@@ -185,9 +201,10 @@ export class ConexoesService {
     return this.executar(empresaId, id, dto.sql, [], dto.limiteLinhas ?? LIMITE_LINHAS_TESTE);
   }
 
-  /** Planilhas disponíveis numa conexão PASTA ou GOOGLE_DRIVE. */
+  /** Planilhas disponíveis numa conexão PASTA ou GOOGLE_DRIVE; no FarmaERP, só a lista de produtos. */
   async listarArquivos(empresaId: string, id: string): Promise<ArquivoPlanilha[]> {
     const conexao = await this.buscar(empresaId, id);
+    if (conexao.tipo === 'FARMAERP') return [{ id: ARQUIVO_PRODUTOS_FARMAERP, nome: NOME_ARQUIVO_PRODUTOS_FARMAERP, tamanho: null, modificadoEm: null }];
     if (conexao.tipo === 'GOOGLE_DRIVE') {
       if (!conexao.ativo) throw new BadRequestException('Esta conexão está desativada.');
       return this.drive.listar(this.chaveDrive(conexao), conexao.banco);
@@ -204,11 +221,18 @@ export class ConexoesService {
   async lerPlanilha(
     empresaId: string,
     id: string,
-    pedido: { arquivo: string; aba: string | null; termo: string | null; limiteLinhas: number },
+    pedido: { arquivo: string; aba: string | null; termo: string | null; limiteLinhas: number; filtroFarmaerp?: FiltroProdutosFarmaerp | null },
   ): Promise<LeituraPlanilha> {
     const inicio = Date.now();
     const conexao = await this.buscar(empresaId, id);
     if (!conexao.ativo) throw new BadRequestException('Esta conexão está desativada.');
+    if (conexao.tipo === 'FARMAERP') {
+      if (pedido.arquivo !== ARQUIVO_PRODUTOS_FARMAERP) throw new BadRequestException(`A conexão do FarmaERP só tem "${NOME_ARQUIVO_PRODUTOS_FARMAERP}".`);
+      const tabela = tabelaDosProdutosFarmaerp(aplicarFiltroFarmaerp(await this.lerFarmaerp(empresaId), pedido.filtroFarmaerp));
+      const linhas = filtrarTabela(tabela, pedido.termo);
+      const resultado = { colunas: COLUNAS_RESULTADO_FARMAERP, linhas: linhas.slice(0, pedido.limiteLinhas), truncado: linhas.length > pedido.limiteLinhas, duracaoMs: Date.now() - inicio };
+      return { abas: [NOME_ARQUIVO_PRODUTOS_FARMAERP], aba: NOME_ARQUIVO_PRODUTOS_FARMAERP, resultado };
+    }
     if (conexao.tipo === 'GOOGLE_DRIVE') {
       const abas = await this.drive.ler(id, this.chaveDrive(conexao), conexao.banco, pedido.arquivo);
       const nomes = [...abas.keys()];
@@ -279,6 +303,15 @@ export class ConexoesService {
     }
   }
 
+  /** Produtos da filial (guardados por 5 min). A falha do FarmaERP vira 503 com a frase para a tela. */
+  private async lerFarmaerp(empresaId: string, agora = false) {
+    try {
+      return agora ? await this.produtosFarmaerp.ler(empresaId) : await this.produtosFarmaerp.lerGuardada(empresaId);
+    } catch (erro) {
+      throw new ServiceUnavailableException((erro as Error).message);
+    }
+  }
+
   private chaveDrive(conexao: ConexaoSelecionada): string {
     if (!conexao.senhaCifrada) throw new BadRequestException('A conexão com o Google Drive está sem a chave.');
     return decifrar(conexao.senhaCifrada, config().chaveCriptografia);
@@ -296,6 +329,11 @@ export class ConexoesService {
   }
 }
 
+/** Banco e pasta passam pelo agente; Google Drive e FarmaERP são lidos pela API. */
+function usaAgente(tipo: TipoConexao): boolean {
+  return tipo !== 'GOOGLE_DRIVE' && tipo !== 'FARMAERP';
+}
+
 const CAMINHO_ABSOLUTO = /^([A-Za-z]:[\\/]|\\\\|\/)/;
 
 function validandoPlanilha<T>(fazer: () => T): T {
@@ -310,6 +348,7 @@ function validandoPlanilha<T>(fazer: () => T): T {
 /** Colunas de uma conexão nova: banco usa todas; as de planilha guardam só o que precisam. */
 function camposDoTipo(tipo: TipoConexao, d: Omit<CriarConexaoDto, 'senha' | 'opcoes'>, senha: string | undefined) {
   if (ehConexaoSql(tipo)) return { ...d, agenteId: d.agenteId!, host: d.host!.trim(), porta: d.porta!, usuario: d.usuario! };
+  if (tipo === 'FARMAERP') return { nome: d.nome, tipo, banco: '', agenteId: null, host: '', porta: 0, usuario: '' };
   if (tipo === 'GOOGLE_DRIVE' && !senha) throw new BadRequestException('Informe a chave JSON da conta de serviço do Google.');
   const p = parcialPlanilha(tipo, d, senha);
   return { nome: d.nome, tipo, banco: p.banco!, agenteId: tipo === 'PASTA' ? d.agenteId! : null, host: '', porta: 0, usuario: p.usuario ?? '' };
@@ -318,6 +357,7 @@ function camposDoTipo(tipo: TipoConexao, d: Omit<CriarConexaoDto, 'senha' | 'opc
 /** Pasta e conta de uma conexão de planilhas, conferidas. */
 function parcialPlanilha(tipo: TipoConexao, d: { banco?: string; agenteId?: string; nome?: string }, senha: string | undefined) {
   const r: { nome?: string; agenteId?: string; banco?: string; usuario?: string } = { nome: d.nome };
+  if (tipo === 'FARMAERP') return r;
   if (tipo === 'PASTA') {
     r.agenteId = d.agenteId;
     if (d.banco !== undefined) {

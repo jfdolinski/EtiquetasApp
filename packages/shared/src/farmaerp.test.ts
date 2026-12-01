@@ -13,7 +13,7 @@ import {
   statusParaFarmaerp,
   urlDoWebhookFarmaerp,
   vendaDaEntrega,
-  type EntregaFarmaerp, problemaNoCnpjFarmaerp, lerAvisoDoFarmaerp , paginaDeProdutosFarmaerp, erroDosProdutosFarmaerp, urlDosProdutosFarmaerp, problemaNoAndamentoFarmaerp, problemaNaTaxaFarmaerp, comCategoriaGeral, vendaDaEntrega, observacaoDaEntrega, problemaNaEntregaFarmaerp, textoDoPagamentoFarmaerp, agendamentoDaVenda, romaneioParaFarmaerp, estadoDoAviso, erroDeRedirecionamentoFarmaerp, pedidoNoCaixaFarmaerp, situacaoMudaPeloCaixa, lerAndamentoDoPedidoFarmaerp, itensDoCaixa, mudancasDoCaixa, notaDoPedido } from './farmaerp';
+  type EntregaFarmaerp, problemaNoCnpjFarmaerp, lerAvisoDoFarmaerp , paginaDeProdutosFarmaerp, erroDosProdutosFarmaerp, urlDosProdutosFarmaerp, problemaNoAndamentoFarmaerp, problemaNaTaxaFarmaerp, comCategoriaGeral, vendaDaEntrega, observacaoDaEntrega, problemaNaEntregaFarmaerp, textoDoPagamentoFarmaerp, agendamentoDaVenda, romaneioParaFarmaerp, estadoDoAviso, erroDeRedirecionamentoFarmaerp, pedidoNoCaixaFarmaerp, situacaoMudaPeloCaixa, lerAndamentoDoPedidoFarmaerp, itensDoCaixa, mudancasDoCaixa, notaDoPedido, tabelaDosProdutosFarmaerp, COLUNAS_PRODUTO_FARMAERP, COLUNAS_RESULTADO_FARMAERP, filtroLimpoFarmaerp, aplicarFiltroFarmaerp, MAX_CODIGOS_FILTRO_FARMAERP } from './farmaerp';
 
 const entrega = (e: Partial<EntregaFarmaerp> = {}): EntregaFarmaerp => ({
   id: '0195f3a0-0000-7000-8000-000000000001',
@@ -353,5 +353,41 @@ describe('andamento do pedido pelo caixa', () => {
   });
   it('a observação de cada produto desce no note', () => {
     expect(notaDoPedido({ observacao: '', pagamento: 'PIX', trocoParaCentavos: null, taxaCentavos: 0, descontoCentavos: 0, itens: [{ codigo: '1', nome: 'Dipirona', quantidade: 1, precoCentavos: 100, observacao: 'sem caixa' }] })).toBe('Pagamento: Pix; Obs. Dipirona: sem caixa');
+  });
+});
+
+describe('conexão do FarmaERP: tabela e filtro da consulta', () => {
+  const produtos = [
+    { codigo: '10', codigo_barras: '7890000000001', nome: 'Dipirona', preco: 12.9, preco_de: 15, unidade: 'CX', categoria: 'Analgésicos', estoque: 50, fabricante: null, principio_ativo: null },
+    { codigo: '11', codigo_barras: '07891000100103', nome: 'Soro', preco: 7.5, preco_de: null, unidade: 'FR', categoria: 'Higiene', estoque: 0, fabricante: null, principio_ativo: null },
+    { codigo: '12', codigo_barras: null, nome: 'Gaze', preco: 3.5, preco_de: 3, unidade: null, categoria: 'higiene', estoque: 2, fabricante: null, principio_ativo: null },
+  ];
+
+  it('vira tabela com as colunas fixas, preço e estoque como número', () => {
+    const t = tabelaDosProdutosFarmaerp(produtos);
+    expect(t.colunas).toEqual(COLUNAS_PRODUTO_FARMAERP);
+    expect(t.linhas[0]).toEqual(['10', '7890000000001', 'Dipirona', 12.9, 15, 'CX', 'Analgésicos', 50, null, null]);
+    expect(COLUNAS_RESULTADO_FARMAERP.find((c) => c.nome === 'estoque')).toEqual({ nome: 'estoque', tipo: 'NUMERIC' });
+    expect(COLUNAS_RESULTADO_FARMAERP.find((c) => c.nome === 'nome')).toEqual({ nome: 'nome', tipo: 'TEXT' });
+  });
+
+  it('confere o filtro e descarta o vazio', () => {
+    expect(filtroLimpoFarmaerp(undefined)).toEqual({ filtro: null });
+    expect(filtroLimpoFarmaerp({ promocao: false, categorias: [' ', ''] })).toEqual({ filtro: null });
+    expect(filtroLimpoFarmaerp({ comEstoque: true, codigos: [' 10 ', '10', '11'] })).toEqual({ filtro: { comEstoque: true, codigos: ['10', '11'] } });
+    expect(filtroLimpoFarmaerp({ codigos: 'x' })).toEqual({ erro: expect.stringMatching(/lista/) });
+    expect(filtroLimpoFarmaerp({ codigos: Array.from({ length: MAX_CODIGOS_FILTRO_FARMAERP + 1 }, (_, i) => String(i)) })).toEqual({ erro: expect.stringMatching(/No máximo/) });
+    expect(filtroLimpoFarmaerp([1])).toEqual({ erro: expect.any(String) });
+  });
+
+  it('promoção, estoque, categoria sem maiúsculas e códigos na ordem pedida', () => {
+    const nomes = (f: Parameters<typeof aplicarFiltroFarmaerp>[1]) => aplicarFiltroFarmaerp(produtos, f).map((p) => p.nome);
+    expect(nomes(null)).toEqual(['Dipirona', 'Soro', 'Gaze']);
+    expect(nomes({ promocao: true })).toEqual(['Dipirona']);
+    expect(nomes({ comEstoque: true })).toEqual(['Dipirona', 'Gaze']);
+    expect(nomes({ categorias: ['HIGIENE'] })).toEqual(['Soro', 'Gaze']);
+    // Código interno ou de barras (sem zeros à esquerda), na ordem da lista.
+    expect(nomes({ codigos: ['12', '7891000100103', '10'] })).toEqual(['Gaze', 'Soro', 'Dipirona']);
+    expect(nomes({ codigos: ['12', '10'], comEstoque: true, categorias: ['Analgésicos'] })).toEqual(['Dipirona']);
   });
 });

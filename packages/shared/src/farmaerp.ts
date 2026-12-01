@@ -705,3 +705,96 @@ export function mudancasDoCaixa(antes: { itens: ItemConferido[]; taxaCentavos: n
   if (antes.descontoCentavos !== depois.descontoCentavos) r.push(`desconto: ${formatarCentavos(antes.descontoCentavos)} → ${formatarCentavos(depois.descontoCentavos)}`);
   return r;
 }
+
+/**
+ * Produtos do FarmaERP como tabela de planilha, com as colunas fixas na ordem de `CAMPOS_PRODUTO_FARMAERP`:
+ * é assim que a conexão "API do FarmaERP" (Bancos de dados) entrega os produtos às consultas.
+ */
+export function tabelaDosProdutosFarmaerp(registros: Registro[]): { colunas: string[]; linhas: (string | number | null)[][] } {
+  return {
+    colunas: [...COLUNAS_PRODUTO_FARMAERP],
+    linhas: registros.map((r) => COLUNAS_PRODUTO_FARMAERP.map((c) => {
+      const v = r[c];
+      return typeof v === 'number' || typeof v === 'string' ? v : null;
+    })),
+  };
+}
+
+/** As colunas da conexão do FarmaERP, com o tipo fixo: preços e estoque são números mesmo sem produto. */
+export const COLUNAS_RESULTADO_FARMAERP: { nome: string; tipo: string }[] = Object.entries(CAMPOS_PRODUTO_FARMAERP).map(([campo, coluna]) => ({
+  nome: coluna,
+  tipo: DECIMAIS.has(campo) ? 'NUMERIC' : 'TEXT',
+}));
+
+// Filtro da consulta do FarmaERP -------------------------------------------------------------
+
+/**
+ * A API do FarmaERP manda a filial inteira; a consulta escolhe a parte que interessa (telas de
+ * ofertas, por exemplo). Tudo opcional: sem filtro, vêm todos.
+ */
+export interface FiltroProdutosFarmaerp {
+  /** Só quem tem "preço de" maior que o preço. */
+  promocao?: boolean;
+  /** Só estoque maior que zero. */
+  comEstoque?: boolean;
+  /** Só estas categorias (sem diferença de maiúsculas). */
+  categorias?: string[];
+  /** Só estes produtos (código ou código de barras), nesta ordem. */
+  codigos?: string[];
+}
+
+export const MAX_CODIGOS_FILTRO_FARMAERP = 500;
+export const MAX_CATEGORIAS_FILTRO_FARMAERP = 50;
+
+const codigoDoFiltro = (v: unknown) => {
+  const t = String(v ?? '').replace(/[\s-]/g, '').toUpperCase();
+  return /^\d+$/.test(t) ? t.replace(/^0+(?=\d)/, '') : t;
+};
+
+/** Filtro conferido e enxuto (null = sem filtro), ou a frase do problema. */
+export function filtroLimpoFarmaerp(f: unknown): { filtro: FiltroProdutosFarmaerp | null } | { erro: string } {
+  if (f === null || f === undefined) return { filtro: null };
+  if (typeof f !== 'object' || Array.isArray(f)) return { erro: 'Filtro do FarmaERP inválido.' };
+  const o = f as Record<string, unknown>;
+  const lista = (v: unknown, max: number, nome: string): string[] | string => {
+    if (v === undefined || v === null) return [];
+    if (!Array.isArray(v) || v.some((x) => typeof x !== 'string')) return `${nome} precisam ser uma lista de textos.`;
+    const limpos = [...new Set((v as string[]).map((x) => x.trim()).filter(Boolean))];
+    if (limpos.length > max) return `No máximo ${max} ${nome.toLowerCase()} no filtro.`;
+    if (limpos.some((x) => x.length > 120)) return `${nome} com até 120 caracteres.`;
+    return limpos;
+  };
+  const categorias = lista(o.categorias, MAX_CATEGORIAS_FILTRO_FARMAERP, 'Categorias');
+  if (typeof categorias === 'string') return { erro: categorias };
+  const codigos = lista(o.codigos, MAX_CODIGOS_FILTRO_FARMAERP, 'Códigos');
+  if (typeof codigos === 'string') return { erro: codigos };
+  const filtro: FiltroProdutosFarmaerp = {};
+  if (o.promocao === true) filtro.promocao = true;
+  if (o.comEstoque === true) filtro.comEstoque = true;
+  if (categorias.length) filtro.categorias = categorias;
+  if (codigos.length) filtro.codigos = codigos;
+  return { filtro: Object.keys(filtro).length ? filtro : null };
+}
+
+/** Aplica o filtro da consulta. Com códigos, a ordem é a da lista (a tela mostra nessa ordem). */
+export function aplicarFiltroFarmaerp(registros: Registro[], filtro: FiltroProdutosFarmaerp | null | undefined): Registro[] {
+  if (!filtro) return registros;
+  const num = (v: unknown) => (typeof v === 'number' ? v : null);
+  const categorias = filtro.categorias?.length ? new Set(filtro.categorias.map((c) => c.toLowerCase())) : null;
+  let r = registros.filter((x) => {
+    if (filtro.promocao && !((num(x.preco_de) ?? 0) > (num(x.preco) ?? Infinity))) return false;
+    if (filtro.comEstoque && !((num(x.estoque) ?? 0) > 0)) return false;
+    if (categorias && !categorias.has(String(x.categoria ?? '').toLowerCase())) return false;
+    return true;
+  });
+  if (filtro.codigos?.length) {
+    const ordem = new Map(filtro.codigos.map((c, i) => [codigoDoFiltro(c), i]));
+    const posicao = (x: Registro) => ordem.get(codigoDoFiltro(x.codigo)) ?? ordem.get(codigoDoFiltro(x.codigo_barras));
+    r = r
+      .map((x) => ({ x, i: x.codigo || x.codigo_barras ? posicao(x) : undefined }))
+      .filter((p): p is { x: Registro; i: number } => p.i !== undefined)
+      .sort((a, b) => a.i - b.i)
+      .map((p) => p.x);
+  }
+  return r;
+}

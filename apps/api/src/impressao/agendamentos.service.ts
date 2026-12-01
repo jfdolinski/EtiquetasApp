@@ -2,6 +2,7 @@ import { BadRequestException, ConflictException, Injectable, Logger, NotFoundExc
 import { Prisma } from '@prisma/client';
 import {
   ehConexaoSql,
+  MENSAGEM_FARMAERP_SEM_LISTA,
   ehParametro,
   extrairPlaceholders,
   proximaExecucao,
@@ -96,7 +97,7 @@ export class AgendamentosService implements OnApplicationBootstrap, OnModuleDest
       this.prisma.impressora.findMany({ where: { empresaId }, orderBy: { nome: 'asc' }, select: { id: true, nome: true, linguagem: true, ativo: true } }),
     ]);
     return {
-      modelos: modelos.filter((m) => !pedeParametros(m.consulta)).map(({ consulta: _, ...m }) => m),
+      modelos: modelos.filter((m) => !pedeParametros(m.consulta) && m.consulta?.conexao.tipo !== 'FARMAERP').map(({ consulta: _, ...m }) => m),
       impressoras,
     };
   }
@@ -270,6 +271,7 @@ export class AgendamentosService implements OnApplicationBootstrap, OnModuleDest
     });
     if (!modelo) throw new BadRequestException('Modelo inválido para esta empresa.');
     if (!modelo.consultaId) throw new BadRequestException('O modelo precisa de uma consulta: é ela que traz os produtos a cada ciclo.');
+    if (modelo.consulta?.conexao.tipo === 'FARMAERP') throw new BadRequestException(MENSAGEM_FARMAERP_SEM_LISTA);
     if (pedeParametros(modelo.consulta)) {
       throw new BadRequestException('A consulta deste modelo pede valores digitados ({param.*}), como uma busca: use um modelo com consulta de lista.');
     }

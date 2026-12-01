@@ -68,8 +68,8 @@ export class OpcoesConexaoDto {
 }
 
 export class CriarConexaoDto {
-  /** O Google Drive não passa por agente. */
-  @ValidateIf((o: CriarConexaoDto) => o.tipo !== 'GOOGLE_DRIVE')
+  /** O Google Drive e o FarmaERP não passam por agente. */
+  @ValidateIf((o: CriarConexaoDto) => o.tipo !== 'GOOGLE_DRIVE' && o.tipo !== 'FARMAERP')
   @IsUUID('all', { message: 'Selecione um agente.' })
   agenteId?: string;
 
@@ -93,7 +93,8 @@ export class CriarConexaoDto {
   @Max(65535, { message: 'Porta inválida.' })
   porta?: number;
 
-  /** Banco de dados, caminho da pasta ou link da pasta do Drive. */
+  /** Banco de dados, caminho da pasta ou link da pasta do Drive (o FarmaERP não usa). */
+  @ValidateIf((o: CriarConexaoDto) => o.tipo !== 'FARMAERP')
   @IsString()
   @MinLength(1, { message: 'Informe o banco de dados ou a pasta.' })
   @MaxLength(1000)

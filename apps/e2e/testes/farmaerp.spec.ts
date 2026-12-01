@@ -717,3 +717,127 @@ test('Pedidos no caixa do FarmaERP: o caixa aceita, troca e conclui; a loja só 
   expect((await andamento(p1.numero, { status: 'cancelled', at: agora(), reason: 'tarde demais' })).status).toBe(200);
   expect((await obter(p1.id)).situacao).toBe('CONCLUIDO');
 });
+
+test('Conexão com a API do FarmaERP: avulsa, posts e telas buscam os produtos da filial; a lista do dia fica de fora', async ({ page }) => {
+  test.setTimeout(120_000);
+  const lidas: string[] = [];
+  const servidor: Server = createServer((req, res) => {
+    if (!req.url?.includes('/products')) return void res.writeHead(200).end('ok');
+    lidas.push(req.url);
+    const corpo = {
+      products: [
+        { code: '10', barcode: '7890000000001', name: 'Dipirona 500 mg', price: '12.90', list_price: '15.00', unit: 'CX', category: 'Analgésicos', stock: '50' },
+        { code: '11', barcode: '7891000100103', name: 'Soro fisiológico', price: 7.5, unit: 'FR', category: 'Higiene', stock: '0' },
+        { code: '12', barcode: '7890000000002', name: 'Gaze estéril', price: '3.50', category: 'Higiene', stock: '8' },
+      ],
+      next_cursor: null,
+    };
+    res.writeHead(200, { 'Content-Type': 'application/json' }).end(JSON.stringify(corpo));
+  });
+  await new Promise<void>((ok) => servidor.listen(PORTA, ok));
+  try {
+    const { emp } = await lojaFarmaerp();
+    const t = emp.adminToken;
+    expect((await pedir('PUT', '/entregas/farmaerp', { token: t, corpo: { filialId: randomUUID(), apiUrl: 'https://erp.exemplo.com.br', chamarAutomatico: true } })).status).toBe(200);
+    await sql(`UPDATE integracoes_farmaerp SET api_url = $2 WHERE empresa_id = $1`, [emp.id, `http://localhost:${PORTA}`]);
+
+    // Conexão sem agente, uma por empresa; testar lê na hora.
+    const conexao = await pedir('POST', '/conexoes', { token: t, corpo: { nome: 'FarmaERP', tipo: 'FARMAERP' } });
+    expect(conexao.status, JSON.stringify(conexao.j)).toBe(201);
+    expect(conexao.j).toMatchObject({ tipo: 'FARMAERP', agenteId: null });
+    expect((await pedir('POST', '/conexoes', { token: t, corpo: { nome: 'Outra', tipo: 'FARMAERP' } })).status).toBe(409);
+    const teste = await pedir('POST', `/conexoes/${conexao.j.id}/testar`, { token: t });
+    expect(teste.j.versaoServidor).toMatch(/3 produto/);
+
+    // Lista do dia recusada; busca de produto salva com as colunas fixas, sem precisar do FarmaERP.
+    const lista = await pedir('POST', '/consultas', { token: t, corpo: { conexaoId: conexao.j.id, arquivo: 'produtos', nome: 'Lista FarmaERP', finalidade: 'LISTA_DIARIA' } });
+    expect(lista.status).toBe(400);
+    expect(lista.j.message).toMatch(/lista do dia/);
+    const busca = await pedir('POST', '/consultas', { token: t, corpo: { conexaoId: conexao.j.id, arquivo: 'produtos', nome: 'Produtos FarmaERP', finalidade: 'BUSCA_PRODUTO' } });
+    expect(busca.status, JSON.stringify(busca.j)).toBe(201);
+    expect(busca.j.consulta).toMatchObject({ arquivo: 'produtos', sql: '', filtroFarmaerp: null, camposDesatualizados: false });
+    expect(busca.j.consulta.campos.map((c: { nome: string }) => c.nome)).toEqual(['codigo', 'codigo_barras', 'nome', 'preco', 'preco_de', 'unidade', 'categoria', 'estoque', 'fabricante', 'principio_ativo']);
+
+    // Ofertas: só a promoção, para a tela.
+    const ofertas = await pedir('POST', '/consultas', { token: t, corpo: { conexaoId: conexao.j.id, arquivo: 'produtos', nome: 'Ofertas FarmaERP', finalidade: 'OUTRA', filtroFarmaerp: { promocao: true } } });
+    expect(ofertas.j.consulta.filtroFarmaerp).toEqual({ promocao: true });
+    expect((await pedir('POST', '/consultas', { token: t, corpo: { conexaoId: conexao.j.id, arquivo: 'produtos', nome: 'Ruim', filtroFarmaerp: { codigos: 'x' } } })).status).toBe(400);
+
+    // Modelo: na lista do dia, não; para a avulsa, sim.
+    const layout = { larguraMm: 60, alturaMm: 30, colunas: 1, espacamentoHorizontalMm: 0, espacamentoVerticalMm: 0, margens: { superior: 0, inferior: 0, esquerda: 0, direita: 0 }, papel: { tipo: 'rolo' }, elementos: [] };
+    expect((await pedir('POST', '/modelos', { token: t, corpo: { nome: 'Gôndola lista', layout, consultaId: busca.j.consulta.id, naListaDiaria: true } })).j.message).toMatch(/lista do dia/);
+    const modelo = await pedir('POST', '/modelos', { token: t, corpo: { nome: 'Gôndola', layout, consultaId: busca.j.consulta.id } });
+    expect(modelo.status, JSON.stringify(modelo.j)).toBe(201);
+    expect((await pedir('PATCH', `/modelos/${modelo.j.id}`, { token: t, corpo: { naListaDiaria: true } })).status).toBe(400);
+
+    // Avulsa: pelo código de barras e por parte do nome, estoque zerado inclusive.
+    const avulsa = await pedir('GET', '/avulsa/modelos', { token: t });
+    expect(avulsa.j.find((m: { id: string }) => m.id === modelo.j.id).parametros).toEqual(['busca']);
+    const porCodigo = await pedir('POST', '/avulsa/buscar', { token: t, corpo: { modeloId: modelo.j.id, parametros: { busca: '7891000100103' } } });
+    expect(porCodigo.status, JSON.stringify(porCodigo.j)).toBe(200);
+    expect(porCodigo.j.registros).toEqual([expect.objectContaining({ codigo: '11', nome: 'Soro fisiológico', preco: 7.5, estoque: 0 })]);
+    const porNome = await pedir('POST', '/avulsa/buscar', { token: t, corpo: { modeloId: modelo.j.id, parametros: { busca: 'gaze' } } });
+    expect(porNome.j.registros.map((r: { nome: string }) => r.nome)).toEqual(['Gaze estéril']);
+
+    // Posts: a mesma consulta acha o produto com nome e preço.
+    const post = await pedir('POST', '/posts/produtos/busca', { token: t, corpo: { consultaId: busca.j.consulta.id, termo: 'dipirona' } });
+    expect(post.status, JSON.stringify(post.j)).toBeLessThan(300);
+    expect(post.j.produtos).toEqual([expect.objectContaining({ codigo: '7890000000001', descricao: 'Dipirona 500 mg' })]);
+
+    // Telas: a consulta das ofertas traz só a promoção, com o preço "de".
+    const previa = await pedir('POST', '/telas/conteudos/previa', { token: t, corpo: { consultaId: ofertas.j.consulta.id, colunaNome: 'nome', colunaPreco: 'preco', colunaPrecoDe: 'preco_de' } });
+    expect(previa.status, JSON.stringify(previa.j)).toBeLessThan(300);
+    expect(previa.j.itens).toEqual([expect.objectContaining({ nome: 'Dipirona 500 mg' })]);
+    expect(previa.j.itens[0].precoDe).toBeTruthy();
+
+    // A lista fica guardada por 5 minutos: o testar leu uma vez, e as buscas usaram a guardada.
+    expect(lidas).toHaveLength(1);
+
+    // Site: a conexão aparece sem agente, e o editor mostra e grava o filtro.
+    const erros: string[] = [];
+    page.on('pageerror', (x) => erros.push(x.message));
+    page.on('console', (m) => m.type() === 'error' && erros.push(`${m.text()} @ ${m.location().url}`));
+    await page.setViewportSize({ width: 1400, height: 1000 });
+    await entrar(page, emp.adminEmail, emp.adminSenha);
+    await page.goto('/bancos');
+    await expect(page.getByRole('row', { name: /FarmaERP/ })).toContainText('Não usa');
+    await page.goto(`/consultas/${ofertas.j.consulta.id}`);
+    await expect(page.getByTestId('consulta-farmaerp')).toBeVisible();
+    await expect(page.getByLabel(/Só em promoção/)).toBeChecked();
+    await page.getByTestId('filtro-farmaerp-codigos').fill('12\n10');
+    await page.getByLabel(/Só em promoção/).uncheck();
+    await page.getByRole('button', { name: 'Testar' }).click();
+    await expect(page.getByRole('cell', { name: 'Gaze estéril' })).toBeVisible();
+    await page.getByRole('button', { name: 'Salvar' }).click();
+    await expect.poll(async () => (await sql(`SELECT filtro_farmaerp FROM consultas_sql WHERE id = $1`, [ofertas.j.consulta.id]))[0].filtro_farmaerp).toEqual({ codigos: ['12', '10'] });
+
+    // Outra filial, tudo pelo site: sem agente, cria a conexão e a consulta já com o FarmaERP escolhido.
+    const outra = await lojaFarmaerp();
+    expect((await pedir('PUT', '/entregas/farmaerp', { token: outra.emp.adminToken, corpo: { filialId: randomUUID(), apiUrl: 'https://erp.exemplo.com.br', chamarAutomatico: true } })).status).toBe(200);
+    await sql(`UPDATE integracoes_farmaerp SET api_url = $2 WHERE empresa_id = $1`, [outra.emp.id, `http://localhost:${PORTA}`]);
+    await page.context().clearCookies();
+    await page.goto('/');
+    await page.evaluate(() => localStorage.clear());
+    await entrar(page, outra.emp.adminEmail, outra.emp.adminSenha);
+    expect(erros.filter((x) => !x.includes('401'))).toEqual([]);
+    erros.length = 0; // os 401 são da sessão anterior, encerrada na troca de usuário
+    await page.goto('/bancos');
+    await page.getByRole('button', { name: 'Nova conexão' }).click();
+    await page.getByLabel('Nome').fill('Filial FarmaERP');
+    await page.getByLabel('Tipo').selectOption('FARMAERP');
+    await expect(page.getByTestId('conexao-farmaerp-ajuda')).toBeVisible();
+    await expect(page.getByLabel('Agente')).toHaveCount(0);
+    await page.getByRole('dialog').getByRole('button', { name: 'Salvar' }).click();
+    await expect(page.getByRole('row', { name: /Filial FarmaERP/ })).toContainText('Não usa');
+    await page.goto('/consultas/nova');
+    await expect(page.getByTestId('consulta-farmaerp')).toBeVisible();
+    await page.getByLabel('Nome', { exact: true }).fill('Produtos da filial');
+    await page.getByRole('button', { name: 'Testar' }).click();
+    await expect(page.getByRole('cell', { name: 'Dipirona 500 mg' })).toBeVisible();
+    await page.getByRole('button', { name: 'Salvar' }).click();
+    await expect.poll(async () => (await sql(`SELECT finalidade, arquivo FROM consultas_sql WHERE empresa_id = $1`, [outra.emp.id]))[0]).toEqual({ finalidade: 'BUSCA_PRODUTO', arquivo: 'produtos' });
+    expect(erros).toEqual([]);
+  } finally {
+    await new Promise((ok) => servidor.close(ok));
+  }
+});

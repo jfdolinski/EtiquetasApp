@@ -13,6 +13,32 @@ empresa. A ligação faz duas coisas:
 
 Em Sistemas ERP, o **modo de conexão** pode ser um banco de dados (consultas SQL pelo agente) ou **API**. O "FarmaERP" já vem cadastrado como API. Vincular a empresa a ele (Empresas) faz Consultas SQL mostrar o atalho para Entregas › Integração em vez do template; não muda nada na integração, que funciona com ou sem o vínculo.
 
+### Produtos nos outros módulos (conexão "API do FarmaERP")
+
+Etiqueta avulsa, aplicativo, posts, telas e editor de etiquetas leem os produtos por consultas. Para
+eles, em **Conexões de dados** cria-se uma conexão do tipo **API do FarmaERP**: não tem agente nem
+senha, e usa a chave, o ID da filial e o endereço da integração. Só pode haver uma por empresa.
+
+- **Consultas:** a consulta nessa conexão não tem SQL. O "arquivo" é sempre a lista de produtos da
+  filial (`produtos`). As colunas são fixas e gravadas ao salvar, mesmo com o FarmaERP fora do ar:
+  `codigo`, `codigo_barras`, `nome`, `preco`, `preco_de`, `unidade`, `categoria`, `estoque`,
+  `fabricante` e `principio_ativo`.
+- **Filtro:** a consulta pode trazer só uma parte da filial (`consultas_sql.filtro_farmaerp`,
+  `filtroLimpoFarmaerp`, `aplicarFiltroFarmaerp`):
+  - em promoção (`preco_de` maior que `preco`);
+  - com estoque;
+  - só certas categorias;
+  - só uma lista de até 500 códigos ou códigos de barras, que define a ordem nas telas.
+- **Busca:** funciona como numa planilha (`{param.busca}`): primeiro o código exato, depois parte
+  do texto. Produto com estoque zerado também aparece, porque etiqueta não depende de estoque.
+- **Cache:** a lista inteira fica guardada na memória da API por 5 minutos por empresa, e duas buscas
+  ao mesmo tempo esperam a mesma leitura (`ProdutosFarmaerpService.lerGuardada`). "Testar" a
+  conexão lê na hora. Os Pedidos com fonte FarmaERP continuam lendo no próprio intervalo.
+- **Lista do dia e agendamentos:** ficam de fora. A rota de produtos só manda a filial inteira,
+  sem os alterados no dia. A API recusa a finalidade "lista do dia" na consulta, o modelo marcado
+  para a lista do dia e o agendamento (`MENSAGEM_FARMAERP_SEM_LISTA`), e a lista do dia ignora
+  esses modelos. Para ligar, o FarmaERP precisa de `updated_since` na rota de produtos.
+
 ## Como ligar uma filial
 
 1. No Flow, entre na empresa da filial e abra **Entregas › Integração › FarmaERP**. É preciso ter a

@@ -20,6 +20,7 @@ import {
   type ModeloEtiquetaResumo,
   type Registro,
   type SaidaEtiquetas,
+  MENSAGEM_FARMAERP_SEM_LISTA,
 } from '@etiquetas/shared';
 import { AuditoriaService } from '../auditoria/auditoria.service';
 import { config } from '../config';
@@ -70,6 +71,7 @@ export class ModelosService {
   async criar(empresaId: string, dto: CriarModeloDto, autorId: string): Promise<ModeloEtiquetaResumo> {
     exigirLayoutValido(dto.layout);
     if (dto.consultaId) await this.exigirConsultaDaEmpresa(empresaId, dto.consultaId);
+    await this.exigirListaPossivel(empresaId, dto.consultaId ?? null, dto.naListaDiaria ?? false);
     if (dto.impressoraId) await this.exigirImpressoraDaEmpresa(empresaId, dto.impressoraId);
     try {
       const modelo = await this.prisma.modeloEtiqueta.create({
@@ -100,9 +102,10 @@ export class ModelosService {
   }
 
   async atualizar(empresaId: string, id: string, dto: AtualizarModeloDto, autorId: string): Promise<ModeloEtiquetaResumo> {
-    await this.buscar(empresaId, id);
+    const atual = await this.buscar(empresaId, id);
     if (dto.layout) exigirLayoutValido(dto.layout);
     if (dto.consultaId) await this.exigirConsultaDaEmpresa(empresaId, dto.consultaId);
+    await this.exigirListaPossivel(empresaId, dto.consultaId === undefined ? atual.consultaId : dto.consultaId, dto.naListaDiaria ?? atual.naListaDiaria);
     if (dto.impressoraId) await this.exigirImpressoraDaEmpresa(empresaId, dto.impressoraId);
     try {
       const modelo = await this.prisma.modeloEtiqueta.update({
@@ -333,6 +336,13 @@ export class ModelosService {
   private async exigirImpressoraDaEmpresa(empresaId: string, impressoraId: string) {
     const impressora = await this.prisma.impressora.findFirst({ where: { id: impressoraId, empresaId }, select: { id: true } });
     if (!impressora) throw new BadRequestException('Impressora inválida para esta empresa.');
+  }
+
+  /** A consulta do FarmaERP traz a lista inteira de produtos: não entra na lista do dia. */
+  private async exigirListaPossivel(empresaId: string, consultaId: string | null, naListaDiaria: boolean) {
+    if (!naListaDiaria || !consultaId) return;
+    const doFarmaerp = await this.prisma.consultaSql.count({ where: { id: consultaId, empresaId, conexao: { tipo: 'FARMAERP' } } });
+    if (doFarmaerp) throw new BadRequestException(MENSAGEM_FARMAERP_SEM_LISTA);
   }
 
   private async exigirConsultaDaEmpresa(empresaId: string, consultaId: string) {

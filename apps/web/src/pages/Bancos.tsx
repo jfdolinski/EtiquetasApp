@@ -87,7 +87,7 @@ function ListaBancos() {
       />
       <div className="space-y-4">
         {error && <Alerta>{error.message}</Alerta>}
-        {agentes.length === 0 && !isLoading && <Alerta tipo="info">Bancos e pastas do computador precisam de um agente: cadastre um em Agentes. O Google Drive não precisa.</Alerta>}
+        {agentes.length === 0 && !isLoading && <Alerta tipo="info">Bancos e pastas do computador precisam de um agente: cadastre um em Agentes. O Google Drive e a API do FarmaERP não precisam.</Alerta>}
         <Alerta tipo="aviso">
           Use um usuário do banco com permissão <strong>somente de leitura</strong>. O agente também recusa comandos de escrita e
           desfaz qualquer transação, mas a permissão do usuário é a proteção principal.
@@ -115,11 +115,11 @@ function ListaBancos() {
                     )}
                   </td>
                   <td className="px-4 py-2.5">
-                    <div>{c.banco}</div>
+                    <div>{c.tipo === 'FARMAERP' ? 'Filial da integração' : c.banco}</div>
                     <div className="text-xs text-slate-500">{c.usuario}</div>
                   </td>
                   <td className="px-4 py-2.5">
-                    {agente?.nome ?? (c.tipo === 'GOOGLE_DRIVE' ? 'Não usa' : '—')}{' '}
+                    {agente?.nome ?? (c.tipo === 'GOOGLE_DRIVE' || c.tipo === 'FARMAERP' ? 'Não usa' : '—')}{' '}
                     {agente && <Selo cor={agente.online ? 'verde' : 'vermelho'}>{agente.online ? 'Online' : 'Offline'}</Selo>}
                   </td>
                   <td className="space-x-2 whitespace-nowrap px-4 py-2.5 text-right">
@@ -187,7 +187,7 @@ function FormConexao({
         const planilha = {
           nome: f.nome,
           tipo: f.tipo,
-          banco: f.banco,
+          banco: f.tipo === 'FARMAERP' ? undefined : f.banco,
           agenteId: f.tipo === 'PASTA' ? f.agenteId : undefined,
           senha: f.tipo === 'GOOGLE_DRIVE' ? f.senha || undefined : undefined,
         };
@@ -253,7 +253,7 @@ function FormConexao({
             <option key={t} value={t}>{ROTULO_TIPO_CONEXAO[t]}</option>
           ))}
         </Selecao>
-        {f.tipo !== 'GOOGLE_DRIVE' && (
+        {f.tipo !== 'GOOGLE_DRIVE' && f.tipo !== 'FARMAERP' && (
           <Selecao rotulo="Agente" required value={f.agenteId} onChange={(e) => setF({ ...f, agenteId: e.target.value })}>
             <option value="">Selecione…</option>
             {agentes.map((a) => (
@@ -271,6 +271,13 @@ function FormConexao({
           </Selecao>
         )}
       </div>
+      {f.tipo === 'FARMAERP' && (
+        <Alerta tipo="info">
+          <span data-testid="conexao-farmaerp-ajuda">
+            Lê os produtos da filial pela integração do FarmaERP (chave, ID da filial e endereço da API em Entregas › Integração), sem agente. As consultas desta conexão servem para a etiqueta avulsa, o aplicativo, os posts, as telas e o editor de etiquetas. A lista do dia e os agendamentos precisam dos produtos alterados no dia, que a API do FarmaERP ainda não manda.
+          </span>
+        </Alerta>
+      )}
       {f.tipo === 'PASTA' && (
         <Campo
           rotulo="Pasta no computador do agente"

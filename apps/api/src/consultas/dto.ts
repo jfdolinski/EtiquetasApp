@@ -35,10 +35,9 @@ export class CriarConsultaDto {
   @IsIn(FINALIDADES_CONSULTA, { message: 'Finalidade inválida.' })
   finalidade?: FinalidadeConsulta;
 
-  /** Sem `arquivo`, é SQL; com `arquivo`, consulta de planilha. A API confere com o tipo da conexão. */
-  @ValidateIf((o: CriarConsultaDto) => !o.arquivo)
+  /** Banco: SQL; planilha: `arquivo`; FarmaERP: nenhum dos dois. A API confere com o tipo da conexão (`fonteParaGravar`). */
+  @IsOptional()
   @IsString()
-  @MinLength(1, { message: 'Informe o SQL.' })
   @MaxLength(100_000)
   sql?: string;
 
@@ -56,6 +55,11 @@ export class CriarConsultaDto {
   @IsString()
   @MaxLength(255)
   aba?: string;
+
+  /** Só na conexão do FarmaERP; conferido em `filtroLimpoFarmaerp`. null limpa. */
+  @IsOptional()
+  @IsObject()
+  filtroFarmaerp?: Record<string, unknown> | null;
 }
 
 export class SalvarRotulosDto {
@@ -67,6 +71,10 @@ export class SalvarRotulosDto {
 export class PreviaPlanilhaDto {
   @IsUUID('all', { message: 'Selecione a conexão.' })
   conexaoId: string;
+
+  @IsOptional()
+  @IsObject()
+  filtroFarmaerp?: Record<string, unknown> | null;
 
   @IsString()
   @MinLength(1, { message: 'Escolha o arquivo.' })
@@ -129,6 +137,10 @@ export class AtualizarConsultaDto {
   @IsString()
   @MaxLength(255)
   aba?: string;
+
+  @IsOptional()
+  @IsObject()
+  filtroFarmaerp?: Record<string, unknown> | null;
 
   @IsOptional()
   @IsBoolean()

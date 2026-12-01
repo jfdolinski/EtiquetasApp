@@ -57,6 +57,11 @@ export function PainelTemplateErp({ conexoes }: { conexoes: ConexaoBancoResumo[]
         <p className="text-sm text-slate-600">
           Este ERP manda os dados ao Flow pela API e não usa consultas SQL. A ligação é feita no bloco FarmaERP da aba Integração das Entregas: gerar a chave, cadastrar no FarmaERP e ligar os avisos.
         </p>
+        <p className="text-sm text-slate-600">
+          Para a etiqueta avulsa, o aplicativo, os posts, as telas e o editor de etiquetas, cadastre em{' '}
+          {pode('agente.ver') ? <Link to="/bancos" className="font-medium text-blue-700 hover:underline">Conexões de dados</Link> : 'Conexões de dados'} uma conexão do tipo
+          “API do FarmaERP” e crie aqui uma consulta nela: os produtos da filial chegam com as colunas prontas. Os Pedidos escolhem o FarmaERP na própria Configuração.
+        </p>
         {pode('entrega.configurar') ? (
           <Link to="/entregas?aba=integracao" className="inline-block text-sm font-medium text-blue-700 hover:underline">Abrir Entregas › Integração</Link>
         ) : (

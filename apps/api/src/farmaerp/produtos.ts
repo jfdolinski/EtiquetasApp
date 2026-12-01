@@ -19,6 +19,8 @@ const ESPERA_TOTAL_MS = 120_000;
 /** Uma página de 1.000 produtos cabe com folga em 5 MB. */
 const MAX_BYTES_PAGINA = 5 * 1024 * 1024;
 const MAX_PRODUTOS = 20_000;
+/** Busca da avulsa, posts e telas: a lista inteira vale por 5 minutos, para não baixar 50 páginas a cada busca. */
+export const VALIDADE_CACHE_PRODUTOS_MS = 5 * 60_000;
 
 /** Corpo da resposta até o limite: um servidor que manda sem fim não segura a memória. */
 async function corpoAte(r: Response, max: number): Promise<string> {
@@ -49,6 +51,10 @@ async function corpoAte(r: Response, max: number): Promise<string> {
 export class ProdutosFarmaerpService {
   private readonly log = new Logger('FarmaERP');
 
+  /** Última lista boa por empresa, e a leitura em andamento (duas buscas ao mesmo tempo esperam a mesma). */
+  private readonly cache = new Map<string, { em: number; origem: string; registros: Registro[] }>();
+  private readonly lendo = new Map<string, Promise<Registro[]>>();
+
   constructor(private readonly prisma: PrismaService) {}
 
   private async integracao(empresaId: string) {
@@ -62,9 +68,31 @@ export class ProdutosFarmaerpService {
     return !!(await this.integracao(empresaId));
   }
 
+  /**
+   * A lista de até 5 minutos atrás, ou uma leitura nova (que também renova a guardada). Trocar a filial
+   * ou o endereço descarta a guardada.
+   */
+  async lerGuardada(empresaId: string): Promise<Registro[]> {
+    const i = await this.integracao(empresaId);
+    const origem = i ? `${i.filialId}|${i.apiUrl}` : '';
+    const c = this.cache.get(empresaId);
+    if (c && c.origem === origem && Date.now() - c.em < VALIDADE_CACHE_PRODUTOS_MS) return c.registros;
+    const andamento = this.lendo.get(empresaId);
+    if (andamento) return andamento;
+    const p = this.ler(empresaId).finally(() => this.lendo.delete(empresaId));
+    this.lendo.set(empresaId, p);
+    return p;
+  }
+
   async ler(empresaId: string): Promise<Registro[]> {
     const i = await this.integracao(empresaId);
     if (!i) throw new Error('A integração do FarmaERP não está completa (chave, filial e endereço) em Entregas › Integração.');
+    const registros = await this.lerTodas(i);
+    this.cache.set(empresaId, { em: Date.now(), origem: `${i.filialId}|${i.apiUrl}`, registros });
+    return registros;
+  }
+
+  private async lerTodas(i: { chave: string; filialId: string; apiUrl: string }): Promise<Registro[]> {
     const chave = decifrar(i.chave, config().chaveCriptografia);
     const fim = Date.now() + ESPERA_TOTAL_MS;
     const vistos = new Set<string>();

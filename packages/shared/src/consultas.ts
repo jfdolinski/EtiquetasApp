@@ -78,6 +78,8 @@ export interface ConsultaSqlResumo {
   arquivo: string | null;
   arquivoNome: string | null;
   aba: string | null;
+  /** Conexão do FarmaERP: a parte da filial que a consulta traz (`FiltroProdutosFarmaerp`); nulo = todos. */
+  filtroFarmaerp: import('./farmaerp').FiltroProdutosFarmaerp | null;
   /** Placeholders usados no SQL. */
   placeholders: string[];
   campos: CampoDinamico[];

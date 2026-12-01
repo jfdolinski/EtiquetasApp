@@ -2,6 +2,9 @@ import { useMemo, useRef, useState, type FormEvent } from 'react';
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import { Link, useNavigate, useParams } from 'react-router';
 import {
+  ARQUIVO_PRODUTOS_FARMAERP,
+  MENSAGEM_FARMAERP_SEM_LISTA,
+  NOME_ARQUIVO_PRODUTOS_FARMAERP,
   ehConexaoSql,
   ehParametro,
   extrairPlaceholders,
@@ -79,16 +82,31 @@ function Formulario({ consulta, conexoes }: { consulta: ConsultaSqlResumo | null
     arquivoNome: consulta?.arquivoNome ?? '',
     aba: consulta?.aba ?? '',
     ativo: consulta?.ativo ?? true,
+    promocao: consulta?.filtroFarmaerp?.promocao ?? false,
+    comEstoque: consulta?.filtroFarmaerp?.comEstoque ?? false,
+    categorias: (consulta?.filtroFarmaerp?.categorias ?? []).join(', '),
+    codigos: (consulta?.filtroFarmaerp?.codigos ?? []).join('\n'),
   });
+  /** O filtro do FarmaERP como a API recebe (listas separadas por linha, vírgula ou ponto e vírgula). */
+  const filtroFarmaerp = {
+    promocao: f.promocao || undefined,
+    comEstoque: f.comEstoque || undefined,
+    categorias: f.categorias.split(/[,;\n]/).map((x) => x.trim()).filter(Boolean),
+    codigos: f.codigos.split(/[,;\s]+/).map((x) => x.trim()).filter(Boolean),
+  };
   const [valoresParam, setValoresParam] = useState<Record<string, string>>({});
   const [previa, setPrevia] = useState<{ sql: string; conexaoId: string; dados: PreviaConsulta } | null>(null);
   const [avisosSalvar, setAvisosSalvar] = useState<string[]>([]);
 
   const conexao = conexoes.find((c) => c.id === f.conexaoId);
   const planilha = conexao !== undefined && !ehConexaoSql(conexao.tipo);
+  const farmaerp = conexao?.tipo === 'FARMAERP';
+  // Conexão do FarmaERP (escolhida ou a primeira da lista): arquivo fixo e nada de lista do dia.
+  const arquivo = farmaerp ? ARQUIVO_PRODUTOS_FARMAERP : f.arquivo;
+  const finalidade: FinalidadeConsulta = farmaerp && f.finalidade === 'LISTA_DIARIA' ? 'BUSCA_PRODUTO' : f.finalidade;
   const [previaPlanilha, setPreviaPlanilha] = useState<{ chave: string; dados: PreviaPlanilha } | null>(null);
   const [termoTeste, setTermoTeste] = useState('');
-  const chavePlanilha = `${f.conexaoId}\n${f.arquivo}\n${f.aba}`;
+  const chavePlanilha = `${f.conexaoId}\n${arquivo}\n${f.aba}${farmaerp ? `\n${JSON.stringify(filtroFarmaerp)}` : ''}`;
 
   const { data: arquivos = [], error: erroArquivos, isFetching: lendoArquivos, refetch: relerArquivos } = useQuery({
     queryKey: ['arquivos', empresaId, f.conexaoId],
@@ -99,8 +117,8 @@ function Formulario({ consulta, conexoes }: { consulta: ConsultaSqlResumo | null
 
   const testarPlanilha = useMutation({
     mutationFn: (p: { arquivo: string; aba: string }) =>
-      api<PreviaPlanilha>('/consultas/previa-planilha', { metodo: 'POST', corpo: { conexaoId: f.conexaoId, arquivo: p.arquivo, aba: p.aba || undefined, termo: termoTeste || undefined } }),
-    onSuccess: (dados, p) => setPreviaPlanilha({ chave: `${f.conexaoId}\n${p.arquivo}\n${p.aba}`, dados }),
+      api<PreviaPlanilha>('/consultas/previa-planilha', { metodo: 'POST', corpo: { conexaoId: f.conexaoId, arquivo: p.arquivo, aba: p.aba || undefined, termo: termoTeste || undefined, filtroFarmaerp: farmaerp ? filtroFarmaerp : undefined } }),
+    onSuccess: (dados, p) => setPreviaPlanilha({ chave: `${f.conexaoId}\n${p.arquivo}\n${p.aba}${farmaerp ? `\n${JSON.stringify(filtroFarmaerp)}` : ''}`, dados }),
   });
 
   /** Ao escolher arquivo ou aba, já lê: traz as abas e mostra as colunas. */
@@ -137,9 +155,10 @@ function Formulario({ consulta, conexoes }: { consulta: ConsultaSqlResumo | null
   const salvar = useMutation({
     mutationFn: () => {
       const fonte = planilha
-        ? { sql: undefined, arquivo: f.arquivo, arquivoNome: f.arquivoNome, aba: f.aba }
+        ? { sql: undefined, arquivo, arquivoNome: farmaerp ? NOME_ARQUIVO_PRODUTOS_FARMAERP : f.arquivoNome, aba: f.aba, finalidade, filtroFarmaerp: farmaerp ? filtroFarmaerp : undefined }
         : { sql: f.sql, arquivo: undefined, arquivoNome: undefined, aba: undefined };
-      const corpo = { ...f, ...fonte, descricao: f.descricao || undefined };
+      const { promocao: _p, comEstoque: _e, categorias: _c, codigos: _k, ...dados } = f;
+      const corpo = { ...dados, ...fonte, descricao: f.descricao || undefined };
       if (!consulta) {
         const { ativo, ...criar } = corpo;
         return api<SalvarConsultaResposta>('/consultas', { metodo: 'POST', corpo: criar });
@@ -194,7 +213,7 @@ function Formulario({ consulta, conexoes }: { consulta: ConsultaSqlResumo | null
   const salvoIgual =
     consulta &&
     consulta.conexaoId === f.conexaoId &&
-    (planilha ? (consulta.arquivo ?? '') === f.arquivo && (consulta.aba ?? '') === f.aba : consulta.sql === f.sql);
+    (planilha ? (consulta.arquivo ?? '') === arquivo && (consulta.aba ?? '') === f.aba : consulta.sql === f.sql);
   const campos: CampoDinamico[] = previaAtual?.campos ?? consulta?.campos ?? [];
   const camposDesatualizados = previaAtual ? false : !salvoIgual || Boolean(consulta?.camposDesatualizados);
   const erro = salvar.error ?? excluir.error ?? relerCampos.error;
@@ -208,7 +227,7 @@ function Formulario({ consulta, conexoes }: { consulta: ConsultaSqlResumo | null
     <>
       <Cabecalho
         titulo={consulta ? consulta.nome : 'Nova consulta'}
-        descricao={planilha ? 'Escolha o arquivo e a aba da planilha. As colunas viram os campos da etiqueta.' : 'Use placeholders entre chaves no lugar de valores. Eles são enviados ao banco como parâmetros, nunca colados no SQL.'}
+        descricao={farmaerp ? 'Produtos da filial lidos da API do FarmaERP. As colunas viram os campos da etiqueta.' : planilha ? 'Escolha o arquivo e a aba da planilha. As colunas viram os campos da etiqueta.' : 'Use placeholders entre chaves no lugar de valores. Eles são enviados ao banco como parâmetros, nunca colados no SQL.'}
         acoes={
           <Link to="/consultas" className="text-sm text-blue-700 hover:underline">
             ← Consultas
@@ -226,7 +245,22 @@ function Formulario({ consulta, conexoes }: { consulta: ConsultaSqlResumo | null
 
           <div className="grid gap-3 sm:grid-cols-2">
             <Campo rotulo="Nome" required minLength={2} value={f.nome} onChange={(e) => setF({ ...f, nome: e.target.value })} />
-            <Selecao rotulo="Conexão" required value={f.conexaoId} onChange={(e) => setF({ ...f, conexaoId: e.target.value, arquivo: '', arquivoNome: '', aba: '' })}>
+            <Selecao
+              rotulo="Conexão"
+              required
+              value={f.conexaoId}
+              onChange={(e) => {
+                const doFarmaerp = conexoes.find((c) => c.id === e.target.value)?.tipo === 'FARMAERP';
+                setF({
+                  ...f,
+                  conexaoId: e.target.value,
+                  arquivo: doFarmaerp ? ARQUIVO_PRODUTOS_FARMAERP : '',
+                  arquivoNome: doFarmaerp ? NOME_ARQUIVO_PRODUTOS_FARMAERP : '',
+                  aba: '',
+                  finalidade: doFarmaerp && f.finalidade === 'LISTA_DIARIA' ? 'BUSCA_PRODUTO' : f.finalidade,
+                });
+              }}
+            >
               <option value="">Selecione…</option>
               {conexoes.map((c) => (
                 <option key={c.id} value={c.id} disabled={!c.ativo}>
@@ -234,15 +268,46 @@ function Formulario({ consulta, conexoes }: { consulta: ConsultaSqlResumo | null
                 </option>
               ))}
             </Selecao>
-            <Selecao rotulo="Finalidade" value={f.finalidade} onChange={(e) => setF({ ...f, finalidade: e.target.value as FinalidadeConsulta })}>
+            <Selecao rotulo="Finalidade" value={finalidade} onChange={(e) => setF({ ...f, finalidade: e.target.value as FinalidadeConsulta })}>
               {FINALIDADES_CONSULTA.map((v) => (
-                <option key={v} value={v}>{ROTULO_FINALIDADE[v]}</option>
+                <option key={v} value={v} disabled={farmaerp && v === 'LISTA_DIARIA'}>{ROTULO_FINALIDADE[v]}</option>
               ))}
             </Selecao>
             <Campo rotulo="Descrição" value={f.descricao} onChange={(e) => setF({ ...f, descricao: e.target.value })} />
           </div>
 
-          {planilha ? (
+          {farmaerp ? (
+            <div className="space-y-3 rounded-md border border-slate-200 bg-white p-3" data-testid="consulta-farmaerp">
+              <p className="text-sm text-slate-600">
+                Os produtos vêm da filial configurada em Entregas › Integração, com as colunas fixas: codigo, codigo_barras, nome, preco, preco_de, unidade, categoria, estoque, fabricante e principio_ativo. A lista é guardada por 5 minutos. Na etiqueta avulsa, no aplicativo e nos posts, a busca procura o código exato ou parte do nome.
+              </p>
+              <p className="text-xs text-slate-500">{MENSAGEM_FARMAERP_SEM_LISTA}</p>
+              <fieldset className="space-y-2">
+                <legend className="text-sm font-medium text-slate-700">Quais produtos (opcional)</legend>
+                <label className="flex items-center gap-2 text-sm">
+                  <input type="checkbox" checked={f.promocao} onChange={(e) => setF({ ...f, promocao: e.target.checked })} />
+                  Só em promoção (preço "de" maior que o preço)
+                </label>
+                <label className="flex items-center gap-2 text-sm">
+                  <input type="checkbox" checked={f.comEstoque} onChange={(e) => setF({ ...f, comEstoque: e.target.checked })} />
+                  Só com estoque
+                </label>
+                <Campo rotulo="Só estas categorias" placeholder="Ex.: Analgésicos, Vitaminas" value={f.categorias} onChange={(e) => setF({ ...f, categorias: e.target.value })} />
+                <label className="block text-sm font-medium text-slate-700">
+                  Só estes produtos (código ou código de barras, um por linha)
+                  <textarea
+                    rows={4}
+                    value={f.codigos}
+                    onChange={(e) => setF({ ...f, codigos: e.target.value })}
+                    className="mt-1 block w-full rounded-md border border-slate-300 px-3 py-2 font-mono text-sm font-normal"
+                    data-testid="filtro-farmaerp-codigos"
+                  />
+                  <span className="mt-1 block text-xs font-normal text-slate-500">Nas telas, os produtos aparecem nesta ordem. Até 500.</span>
+                </label>
+              </fieldset>
+              <Campo rotulo="Testar uma busca (opcional)" placeholder="Código, EAN ou nome" value={termoTeste} onChange={(e) => setTermoTeste(e.target.value)} />
+            </div>
+          ) : planilha ? (
             <div className="space-y-3 rounded-md border border-slate-200 bg-white p-3">
               <div className="grid gap-3 sm:grid-cols-2">
                 <Selecao rotulo="Arquivo" required value={f.arquivo} onChange={(e) => escolherPlanilha(e.target.value, '')}>
@@ -342,8 +407,8 @@ function Formulario({ consulta, conexoes }: { consulta: ConsultaSqlResumo | null
             <div className="flex gap-2">
               <Botao
                 variante="secundario"
-                disabled={planilha ? testarPlanilha.isPending || !f.arquivo : testar.isPending || !f.conexaoId || Boolean(analise.erro)}
-                onClick={() => (planilha ? testarPlanilha.mutate({ arquivo: f.arquivo, aba: f.aba }) : testar.mutate())}
+                disabled={planilha ? testarPlanilha.isPending || !arquivo : testar.isPending || !f.conexaoId || Boolean(analise.erro)}
+                onClick={() => (planilha ? testarPlanilha.mutate({ arquivo, aba: f.aba }) : testar.mutate())}
               >
                 {testar.isPending || testarPlanilha.isPending ? 'Testando…' : 'Testar'}
               </Botao>

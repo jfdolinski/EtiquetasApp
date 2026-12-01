@@ -371,12 +371,14 @@ model PerfilPermissao {
 
 /// Banco com SQL ou fonte de planilhas: PASTA (agente; banco = caminho) e GOOGLE_DRIVE (API;
 /// banco = id da pasta, usuario = e-mail da conta de serviço, senha_cifrada = chave JSON).
+/// FARMAERP: produtos da filial pela integração do FarmaERP (sem agente, sem senha; banco vazio).
 enum TipoConexao {
   POSTGRES
   MYSQL
   SQLSERVER
   PASTA
   GOOGLE_DRIVE
+  FARMAERP
 }
 
 /// Modo de conexão do Sistema ERP: um dos bancos (templates de SQL) ou API (o ERP manda os dados,
@@ -464,6 +466,8 @@ model ConsultaSql {
   arquivo             String?
   arquivoNome         String?            @map("arquivo_nome")
   aba                 String?
+  /// Conexão do FarmaERP: FiltroProdutosFarmaerp (promoção, estoque, categorias, códigos); nulo = todos.
+  filtroFarmaerp      Json?              @map("filtro_farmaerp")
   /// CampoDinamico[] de packages/shared: colunas lidas na última execução bem-sucedida.
   campos              Json               @default("[]")
   /// SHA-256 de conexaoId + sql quando os campos foram lidos; diferente do atual = desatualizados.

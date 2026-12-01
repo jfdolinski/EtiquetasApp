@@ -1,7 +1,13 @@
 import { BadRequestException, ConflictException, HttpException, Injectable, Logger, NotFoundException, ServiceUnavailableException } from '@nestjs/common';
 import { Prisma } from '@prisma/client';
 import {
+  ARQUIVO_PRODUTOS_FARMAERP,
   avisosDosCampos,
+  filtroLimpoFarmaerp,
+  type FiltroProdutosFarmaerp,
+  COLUNAS_RESULTADO_FARMAERP,
+  MENSAGEM_FARMAERP_SEM_LISTA,
+  NOME_ARQUIVO_PRODUTOS_FARMAERP,
   mensagemFaltando,
   obrigatoriasFaltando,
   type FinalidadeConsulta,
@@ -48,6 +54,7 @@ const SELECAO = {
   arquivo: true,
   arquivoNome: true,
   aba: true,
+  filtroFarmaerp: true,
   campos: true,
   camposHash: true,
   camposAtualizadosEm: true,
@@ -88,14 +95,19 @@ function fonteDaConsulta(c: { sql: string; arquivo: string | null; aba: string |
   return c.arquivo ? `${c.arquivo}\n${c.aba ?? ''}` : c.sql;
 }
 
-/** Na conexão de planilhas não há SQL; na de banco, não há arquivo. */
-function fonteParaGravar(tipo: TipoConexao, d: { sql?: string; arquivo?: string | null; arquivoNome?: string | null; aba?: string | null }) {
+/** Na conexão de planilhas não há SQL; na de banco, não há arquivo; no FarmaERP o arquivo é sempre a lista de produtos. */
+function fonteParaGravar(tipo: TipoConexao, d: { sql?: string; arquivo?: string | null; arquivoNome?: string | null; aba?: string | null; filtroFarmaerp?: unknown }) {
+  if (tipo === 'FARMAERP') {
+    const f = filtroLimpoFarmaerp(d.filtroFarmaerp);
+    if ('erro' in f) throw new BadRequestException(f.erro);
+    return { sql: '', arquivo: ARQUIVO_PRODUTOS_FARMAERP, arquivoNome: NOME_ARQUIVO_PRODUTOS_FARMAERP, aba: null, filtroFarmaerp: (f.filtro ?? Prisma.DbNull) as Prisma.InputJsonValue | typeof Prisma.DbNull };
+  }
   if (ehConexaoSql(tipo)) {
     validarSql(d.sql ?? '', tipo);
-    return { sql: d.sql ?? '', arquivo: null, arquivoNome: null, aba: null };
+    return { sql: d.sql ?? '', arquivo: null, arquivoNome: null, aba: null, filtroFarmaerp: Prisma.DbNull };
   }
   if (!d.arquivo) throw new BadRequestException('Escolha o arquivo da planilha.');
-  return { sql: '', arquivo: d.arquivo, arquivoNome: d.arquivoNome || d.arquivo, aba: d.aba || null };
+  return { sql: '', arquivo: d.arquivo, arquivoNome: d.arquivoNome || d.arquivo, aba: d.aba || null, filtroFarmaerp: Prisma.DbNull };
 }
 
 /** Data e hora "de parede" no fuso informado. */
@@ -142,6 +154,7 @@ export class ConsultasService {
   async criar(empresaId: string, dto: CriarConsultaDto, autorId: string, template?: OrigemTemplate): Promise<SalvarConsultaResposta> {
     const tipo = await this.tipoDaConexao(empresaId, dto.conexaoId);
     const fonte = fonteParaGravar(tipo, dto);
+    semListaDoDia(tipo, dto.finalidade);
     // Cópia de template não é barrada: a empresa ajusta depois e o aviso diz o que falta.
     if (!template) await this.exigirObrigatorias(empresaId, autorId, dto.conexaoId, tipo, fonte.sql, dto.finalidade ?? 'OUTRA');
     try {
@@ -182,9 +195,11 @@ export class ConsultasService {
       arquivo: dto.arquivo ?? atual.arquivo,
       arquivoNome: dto.arquivoNome ?? atual.arquivoNome,
       aba: dto.aba === undefined ? atual.aba : dto.aba,
+      filtroFarmaerp: dto.filtroFarmaerp === undefined ? atual.filtroFarmaerp : dto.filtroFarmaerp,
     });
     // Só quando o que importa mudou: consulta antiga continua podendo trocar de nome ou ser desativada.
     const finalidade = dto.finalidade ?? atual.finalidade;
+    semListaDoDia(tipo, finalidade);
     if (fonte.sql !== atual.sql || finalidade !== atual.finalidade || conexaoId !== atual.conexaoId) {
       await this.exigirObrigatorias(empresaId, autorId, conexaoId, tipo, fonte.sql, finalidade);
     }
@@ -208,7 +223,7 @@ export class ConsultasService {
         acao: 'consulta.editar',
         entidade: 'ConsultaSql',
         entidadeId: id,
-        detalhes: { ...dto, sql: dto.sql?.slice(0, 2000) },
+        detalhes: { ...dto, sql: dto.sql?.slice(0, 2000), filtroFarmaerp: dto.filtroFarmaerp === undefined ? undefined : ((fonte.filtroFarmaerp === Prisma.DbNull ? null : fonte.filtroFarmaerp) as Prisma.InputJsonValue) },
       });
       return this.lerCamposAoSalvar(empresaId, consulta, autorId);
     } catch (erro) {
@@ -262,7 +277,10 @@ export class ConsultasService {
 
   /** Lê um arquivo ainda não salvo (editor): abas, colunas e primeiras linhas. */
   async previaPlanilha(empresaId: string, dto: PreviaPlanilhaDto): Promise<PreviaPlanilha> {
+    const f = filtroLimpoFarmaerp(dto.filtroFarmaerp);
+    if ('erro' in f) throw new BadRequestException(f.erro);
     const leitura = await this.conexoes.lerPlanilha(empresaId, dto.conexaoId, {
+      filtroFarmaerp: f.filtro,
       arquivo: dto.arquivo,
       aba: dto.aba || null,
       termo: dto.termo || null,
@@ -322,7 +340,7 @@ export class ConsultasService {
         this.log.warn(`Consulta ${consulta.id}: filtro no banco recusado, lendo as linhas (${erro.message.slice(0, 200)})`);
       }
     }
-    const resultado = await this.executarSelecionada(empresaId, consulta, usuarioId, {}, limiteLinhas);
+    const resultado = await this.executarSelecionada(empresaId, consulta, usuarioId, tipo === 'FARMAERP' ? { [PARAMETRO_PLANILHA]: termo } : {}, limiteLinhas);
     this.catalogo.avisarConsulta(empresaId, resultado, termo);
     return resultado;
   }
@@ -394,7 +412,11 @@ export class ConsultasService {
 
     let resultado: ResultadoConsulta;
     try {
-      resultado = await this.executarSelecionada(empresaId, consulta, autorId, nulos, 1);
+      // As colunas do FarmaERP são fixas: salvar não depende de o FarmaERP responder.
+      resultado =
+        consulta.conexao.tipo === 'FARMAERP'
+          ? { colunas: COLUNAS_RESULTADO_FARMAERP, linhas: [], truncado: false, duracaoMs: 0 }
+          : await this.executarSelecionada(empresaId, consulta, autorId, nulos, 1);
     } catch (erro) {
       if (propagarErro || !(erro instanceof HttpException)) throw erro;
       return {
@@ -479,6 +501,7 @@ export class ConsultasService {
         aba: consulta.aba,
         termo: parametros[PARAMETRO_PLANILHA] ?? null,
         limiteLinhas,
+        filtroFarmaerp: consulta.filtroFarmaerp as FiltroProdutosFarmaerp | null,
       });
       return leitura.resultado;
     }
@@ -543,8 +566,13 @@ export class ConsultasService {
   }
 }
 
+/** A API do FarmaERP não tem os alterados do dia: a consulta dela não serve para a lista do dia. */
+function semListaDoDia(tipo: TipoConexao, finalidade: FinalidadeConsulta | undefined) {
+  if (tipo === 'FARMAERP' && finalidade === 'LISTA_DIARIA') throw new BadRequestException(MENSAGEM_FARMAERP_SEM_LISTA);
+}
+
 function sqlDe(tipo: TipoConexao): TipoBanco {
-  if (!ehConexaoSql(tipo)) throw new BadRequestException('Esta conexão é de planilhas: não aceita SQL.');
+  if (!ehConexaoSql(tipo)) throw new BadRequestException(tipo === 'FARMAERP' ? 'A conexão do FarmaERP não aceita SQL.' : 'Esta conexão é de planilhas: não aceita SQL.');
   return tipo;
 }
 
@@ -577,6 +605,7 @@ function resumo(c: ConsultaSelecionada): ConsultaSqlResumo {
     arquivo: c.arquivo,
     arquivoNome: c.arquivoNome,
     aba: c.aba,
+    filtroFarmaerp: (c.filtroFarmaerp as FiltroProdutosFarmaerp | null) ?? null,
     placeholders,
     campos: c.campos as unknown as CampoDinamico[],
     camposDesatualizados: c.camposHash !== hashCampos(c.conexaoId, fonteDaConsulta(c)),

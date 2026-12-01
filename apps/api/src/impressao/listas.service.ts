@@ -9,6 +9,7 @@ import {
   extrairPlaceholders,
   linhasParaRegistros,
   ehConexaoSql,
+  MENSAGEM_FARMAERP_SEM_LISTA,
   PARAMETRO_PLANILHA,
   PREFIXO_PARAMETRO,
   limitesPorFolha,
@@ -112,7 +113,8 @@ export class ListasService {
   async gerar(empresaId: string, usuarioId: string): Promise<ListaDiariaResumo> {
     const listaId = await this.listaDeHoje(empresaId);
     const modelos = await this.prisma.modeloEtiqueta.findMany({
-      where: { empresaId, ativo: true, naListaDiaria: true, consultaId: { not: null } },
+      // A consulta do FarmaERP traz a lista inteira de produtos: fica de fora (a tela do modelo já recusa).
+      where: { empresaId, ativo: true, naListaDiaria: true, consultaId: { not: null }, consulta: { conexao: { tipo: { not: 'FARMAERP' } } } },
       orderBy: { nome: 'asc' },
       select: { id: true, nome: true, consultaId: true, impressoraId: true },
     });
@@ -209,6 +211,17 @@ export class ListasService {
    * Executa as consultas dos modelos (uma vez por consulta) e monta os itens que ainda não
    * foram impressos, enviados ou descartados hoje. Não grava nada.
    */
+  /**
+   * Consulta de um modelo da lista (botão ou agendamento). A do FarmaERP traria a filial inteira:
+   * vira erro do modelo, e os pendentes ficam como estão (consulta trocada depois de salvar o modelo).
+   */
+  private async executarParaLista(empresaId: string, consultaId: string, usuarioId: string): Promise<ResultadoConsulta> {
+    if (await this.prisma.consultaSql.count({ where: { id: consultaId, empresaId, conexao: { tipo: 'FARMAERP' } } })) {
+      throw new BadRequestException(MENSAGEM_FARMAERP_SEM_LISTA);
+    }
+    return this.consultas.executar(empresaId, consultaId, usuarioId, {}, LIMITE_LINHAS_LISTA);
+  }
+
   private async consultarModelos(empresaId: string, usuarioId: string, listaId: string, modelos: ModeloDaLista[], impressoraFixa?: string | null) {
     const existentes = await this.prisma.itemLista.findMany({
       where: { listaId, status: { not: 'PENDENTE' } },
@@ -226,7 +239,7 @@ export class ListasService {
       const consultaId = modelo.consultaId!;
       // Vários modelos com a mesma consulta: executa uma vez só.
       if (!resultados.has(consultaId)) {
-        resultados.set(consultaId, this.consultas.executar(empresaId, consultaId, usuarioId, {}, LIMITE_LINHAS_LISTA));
+        resultados.set(consultaId, this.executarParaLista(empresaId, consultaId, usuarioId));
       }
       let resultado: ResultadoConsulta;
       try {

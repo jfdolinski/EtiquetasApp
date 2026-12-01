@@ -41,6 +41,7 @@ function montar() {
       findFirst: jest.fn(async (_: unknown) => null as unknown),
     },
     impressora: { findMany: jest.fn(async () => []), findFirst: jest.fn(async (_: unknown) => null as unknown) },
+    consultaSql: { count: jest.fn(async ({ where }: { where: { id: string } }) => (where.id === 'qf' ? 1 : 0)) },
     agendamentoModelo: { findMany: jest.fn(async (_: unknown) => [] as { modeloId: string }[]) },
     $transaction: jest.fn(async (fn: (t: typeof tx) => unknown) => fn(tx)),
   };
@@ -70,7 +71,7 @@ describe('ListasService.gerar', () => {
     const { servico, prisma, consultas } = montar();
     await servico.gerar(EMPRESA, 'u1');
     expect(prisma.modeloEtiqueta.findMany).toHaveBeenCalledWith(
-      expect.objectContaining({ where: { empresaId: EMPRESA, ativo: true, naListaDiaria: true, consultaId: { not: null } } }),
+      expect.objectContaining({ where: { empresaId: EMPRESA, ativo: true, naListaDiaria: true, consultaId: { not: null }, consulta: { conexao: { tipo: { not: 'FARMAERP' } } } } }),
     );
     expect(consultas.executar).toHaveBeenCalledTimes(2); // q1 (dois modelos) e q2
     expect(consultas.executar).toHaveBeenCalledWith(EMPRESA, 'q1', 'u1', {}, expect.any(Number));
@@ -93,6 +94,16 @@ describe('ListasService.gerar', () => {
     await servico.gerar(EMPRESA, 'u1');
     const { data } = (tx.listaDiaria.update.mock.calls[0] as unknown as [{ data: { erros: { modeloNome: string; mensagem: string }[] } }])[0];
     expect(data.erros).toEqual([{ modeloId: 'm3', modeloNome: 'Açougue', mensagem: 'O agente desta conexão está offline.' }]);
+  });
+});
+
+describe('ListasService com a consulta do FarmaERP', () => {
+  it('agendamento de modelo que passou a usar a consulta do FarmaERP: erro do modelo, sem consultar nem apagar', async () => {
+    const { servico, consultas, tx } = montar();
+    const r = await servico.atualizarModeloNaLista(EMPRESA, 'u1', { id: 'm9', nome: 'Gôndola', consultaId: 'qf', impressoraId: null }, null);
+    expect(r).toEqual({ pendentes: 0, erro: expect.stringMatching(/lista do dia/) });
+    expect(consultas.executar).not.toHaveBeenCalled();
+    expect(tx.itemLista.deleteMany).not.toHaveBeenCalled();
   });
 });
 

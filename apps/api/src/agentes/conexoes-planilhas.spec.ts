@@ -5,6 +5,7 @@ import type { PrismaService } from '../prisma/prisma.service';
 import type { AgentesGateway } from './agentes.gateway';
 import { ConexoesService } from './conexoes.service';
 import type { GoogleDriveService } from './google-drive.service';
+import type { ProdutosFarmaerpService } from '../farmaerp/produtos';
 import { ErroDoAgente } from './sessao-agente';
 
 const EMPRESA = 'e1';
@@ -24,19 +25,26 @@ function montar(conexao: Record<string, unknown> = {}) {
       findFirst: jest.fn(async ({ where }: { where: { empresaId: string } }) => (where.empresaId === EMPRESA ? atual : null)),
       create: jest.fn(async ({ data }: { data: Record<string, unknown> }) => ({ ...atual, ...data })),
       update: jest.fn(async ({ data }: { data: Record<string, unknown> }) => ({ ...atual, ...data })),
+      count: jest.fn(async () => 0),
     },
     agente: { findFirst: jest.fn(async () => ({ id: 'a1' })) },
   };
   const requisitar = jest.fn(async (..._: unknown[]) => ({}) as unknown);
   const gateway = { enviarConfiguracao: jest.fn(async () => undefined), sessao: jest.fn(() => ({ requisitar })) };
   const drive = { listar: jest.fn(async () => [{ id: 'd1', nome: 'Preços', tamanho: null, modificadoEm: null }]), ler: jest.fn() };
+  const produtos = [
+    { codigo: '10', codigo_barras: '7890000000001', nome: 'Dipirona 500 mg', preco: 12.9, preco_de: null, unidade: 'CX', categoria: null, estoque: 0, fabricante: 'EMS', principio_ativo: null },
+    { codigo: '11', codigo_barras: '7890000000002', nome: 'Novalgina 1 g', preco: 20, preco_de: 25, unidade: 'CX', categoria: null, estoque: 3, fabricante: null, principio_ativo: null },
+  ];
+  const farmaerp = { ler: jest.fn(async () => produtos), lerGuardada: jest.fn(async () => produtos) };
   const servico = new ConexoesService(
     prisma as unknown as PrismaService,
     { registrar: jest.fn(async () => undefined) } as unknown as AuditoriaService,
     gateway as unknown as AgentesGateway,
     drive as unknown as GoogleDriveService,
+    farmaerp as unknown as ProdutosFarmaerpService,
   );
-  return { servico, prisma, requisitar, gateway, drive };
+  return { servico, prisma, requisitar, gateway, drive, farmaerp };
 }
 
 describe('Conexão de pasta (agente)', () => {
@@ -117,5 +125,41 @@ describe('Conexão Google Drive', () => {
     const limitada = await servico.lerPlanilha(EMPRESA, 'c1', { arquivo: 'd1', aba: 'Aba', termo: null, limiteLinhas: 1 });
     expect(limitada.resultado.truncado).toBe(true);
     await expect(servico.lerPlanilha(EMPRESA, 'c1', { arquivo: 'd1', aba: 'Nada', termo: null, limiteLinhas: 1 })).rejects.toThrow(/não existe/);
+  });
+});
+
+describe('Conexão com a API do FarmaERP', () => {
+  const farmaerp = { id: 'c1', agenteId: null, nome: 'FarmaERP', tipo: 'FARMAERP', banco: '' };
+
+  it('nasce sem agente, sem pasta e sem senha; uma por empresa', async () => {
+    const { servico, prisma } = montar(farmaerp);
+    await servico.criar(EMPRESA, { nome: 'FarmaERP', tipo: 'FARMAERP' } as never, 'u1');
+    expect(prisma.conexaoBanco.create.mock.calls[0][0].data).toMatchObject({ tipo: 'FARMAERP', banco: '', agenteId: null, senhaCifrada: null });
+    expect(prisma.agente.findFirst).not.toHaveBeenCalled();
+    prisma.conexaoBanco.count.mockResolvedValueOnce(1);
+    await expect(servico.criar(EMPRESA, { nome: 'Outra', tipo: 'FARMAERP' } as never, 'u1')).rejects.toThrow(/já tem uma conexão/);
+  });
+
+  it('um só arquivo; a busca filtra a lista guardada, com estoque zerado inclusive', async () => {
+    const { servico, farmaerp: f, requisitar } = montar(farmaerp);
+    expect(await servico.listarArquivos(EMPRESA, 'c1')).toEqual([expect.objectContaining({ id: 'produtos' })]);
+    const r = await servico.lerPlanilha(EMPRESA, 'c1', { arquivo: 'produtos', aba: null, termo: '7890000000001', limiteLinhas: 10 });
+    expect(f.lerGuardada).toHaveBeenCalledWith(EMPRESA);
+    expect(r.resultado.colunas.find((c) => c.nome === 'preco')).toEqual({ nome: 'preco', tipo: 'NUMERIC' });
+    expect(r.resultado.linhas).toHaveLength(1);
+    expect(r.resultado.linhas[0][2]).toBe('Dipirona 500 mg');
+    const todos = await servico.lerPlanilha(EMPRESA, 'c1', { arquivo: 'produtos', aba: null, termo: null, limiteLinhas: 1 });
+    expect(todos.resultado).toMatchObject({ truncado: true });
+    await expect(servico.lerPlanilha(EMPRESA, 'c1', { arquivo: 'outro.xlsx', aba: null, termo: null, limiteLinhas: 1 })).rejects.toThrow(/só tem/);
+    expect(requisitar).not.toHaveBeenCalled();
+  });
+
+  it('testar lê na hora; falha do FarmaERP vira 503 com a frase', async () => {
+    const { servico, farmaerp: f } = montar(farmaerp);
+    expect((await servico.testar(EMPRESA, 'c1')).versaoServidor).toMatch(/2 produto/);
+    expect(f.ler).toHaveBeenCalled();
+    f.lerGuardada.mockRejectedValueOnce(new Error('O FarmaERP não conhece esta filial'));
+    await expect(servico.lerPlanilha(EMPRESA, 'c1', { arquivo: 'produtos', aba: null, termo: 'x', limiteLinhas: 1 })).rejects.toThrow(/não conhece esta filial/);
+    await expect(servico.executar(EMPRESA, 'c1', 'SELECT 1', [], 1)).rejects.toThrow(/não aceita SQL/);
   });
 });

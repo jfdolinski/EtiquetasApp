@@ -5,6 +5,7 @@ import { decifrar } from '../cripto';
 import type { PrismaService } from '../prisma/prisma.service';
 import type { AgentesGateway } from './agentes.gateway';
 import type { GoogleDriveService } from './google-drive.service';
+import type { ProdutosFarmaerpService } from '../farmaerp/produtos';
 import { ConexoesService } from './conexoes.service';
 import { AgenteDesconectado, ErroDoAgente } from './sessao-agente';
 
@@ -53,7 +54,7 @@ function montar() {
     sessao: jest.fn(() => ({ requisitar })),
   } as unknown as jest.Mocked<AgentesGateway>;
   return {
-    servico: new ConexoesService(prisma as unknown as PrismaService, auditoria, gateway, {} as GoogleDriveService),
+    servico: new ConexoesService(prisma as unknown as PrismaService, auditoria, gateway, {} as GoogleDriveService, {} as ProdutosFarmaerpService),
     prisma,
     gateway,
     requisitar,
