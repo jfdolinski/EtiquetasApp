@@ -4,6 +4,7 @@ import {
   problemaNoEnderecoCorrigidoFarmaerp,
   problemaParaFarmaerp,
   clienteDaRespostaFarmaerp,
+  enderecosDaRespostaFarmaerp,
   cpfDoCliente,
   centavosDoDecimal,
   decimalDosCentavos,
@@ -414,6 +415,31 @@ describe('cliente do pedido no FarmaERP', () => {
     expect(clienteDaRespostaFarmaerp({ customer: { code: '' } })).toBeUndefined();
     expect(clienteDaRespostaFarmaerp({ customer: { code: 'a b' } })).toBeUndefined();
     expect(clienteDaRespostaFarmaerp(null)).toBeUndefined();
+  });
+
+  it('lê os endereços do cadastro para a loja', () => {
+    const r = enderecosDaRespostaFarmaerp({
+      customer: {
+        code: '1',
+        addresses: [
+          { label: 'home', postal_code: '82115000', street: 'Avenida Fredolin Wolf', number: '1234', complement: 'Apto 12', district: 'Pilarzinho', city: 'Curitiba', state: 'pr', reference: 'perto do mercado' },
+          { street: 'Rua B', number: 'S/N', city: 'Curitiba', state: 'XX', postal_code: '1' },
+          { street: 'Rua C', number: null, city: 'Curitiba', district: 'Centro' },
+          { street: 'Avenida Fredolin Wolf', number: '1234', postal_code: '82115-000', complement: 'Apto 12', reference: 'perto do mercado', city: 'Curitiba' },
+          { street: '', city: 'Curitiba' },
+          'lixo',
+        ],
+      },
+    });
+    expect(r).toEqual([
+      { cep: '82115000', rua: 'Avenida Fredolin Wolf', numero: '1234', semNumero: false, complemento: 'Apto 12. perto do mercado', bairro: 'Pilarzinho', cidade: 'Curitiba', uf: 'PR' },
+      { cep: '', rua: 'Rua B', numero: '', semNumero: true, complemento: '', bairro: '', cidade: 'Curitiba', uf: '' },
+      { cep: '', rua: 'Rua C', numero: '', semNumero: true, complemento: '', bairro: 'Centro', cidade: 'Curitiba', uf: '' },
+    ]);
+    expect(enderecosDaRespostaFarmaerp({ customer: null })).toEqual([]);
+    expect(enderecosDaRespostaFarmaerp({ customer: { code: '1' } })).toEqual([]);
+    const muitos = Array.from({ length: 15 }, (_, i) => ({ street: 'Rua ' + i, number: String(i), city: 'X' }));
+    expect(enderecosDaRespostaFarmaerp({ customer: { addresses: muitos } })).toHaveLength(10);
   });
 
   it('CPF só com dígitos válidos', () => {

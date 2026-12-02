@@ -904,7 +904,16 @@ test('Loja com o FarmaERP: CPF obrigatório e busca do cadastro, que nunca imped
       if (!req.url?.endsWith('/customers/lookup')) return void res.writeHead(200).end('ok');
       buscas.push(corpo);
       if (fora) return void res.writeHead(500).end();
-      res.writeHead(200, { 'Content-Type': 'application/json' }).end(JSON.stringify({ customer: { code: 'C77' } }));
+      // O FarmaERP devolve também nome, telefones e endereços: só os endereços podem chegar à página.
+      res.writeHead(200, { 'Content-Type': 'application/json' }).end(JSON.stringify({
+        customer: {
+          code: 'C77', name: 'Ana do Cadastro', email: 'ana@exemplo.com.br', phones: [{ number: '41999990000' }],
+          addresses: [
+            { label: 'home', postal_code: '80000000', street: 'Rua Exemplo', number: '50', district: 'Centro', city: 'Curitiba', state: 'PR' },
+            { label: 'work', postal_code: '82115000', street: 'Avenida Fredolin Wolf', number: null, complement: 'Sala 2', district: 'Pilarzinho', city: 'Curitiba', state: 'PR' },
+          ],
+        },
+      }));
     });
   });
   await new Promise<void>((ok) => servidor.listen(PORTA, ok));
@@ -932,13 +941,34 @@ test('Loja com o FarmaERP: CPF obrigatório e busca do cadastro, que nunca imped
     await expect(page.getByTestId('loja-cpf')).toHaveValue('111.111.111-11');
     await expect(page.getByText('CPF inválido. Confira os números.')).toBeVisible();
     await page.getByTestId('loja-cpf').fill('52998224725');
+    // Com o CPF, a entrega mostra os endereços do cadastro para escolher.
+    await page.getByText('Entrega', { exact: true }).click();
+    const cadastro = page.getByTestId('loja-endereco-cadastro');
+    await expect(cadastro).toHaveCount(2);
+    await expect(cadastro.nth(1)).toContainText('Avenida Fredolin Wolf, s/n, Sala 2 - Pilarzinho - Curitiba/PR, CEP 82115-000');
+    await cadastro.nth(1).click();
+    await expect(cadastro.nth(1)).toHaveAttribute('aria-pressed', 'true');
+    await expect(page.getByLabel('Rua')).toHaveValue('Avenida Fredolin Wolf');
+    await expect(page.getByLabel('CEP')).toHaveValue('82115-000');
+    await expect(page.getByLabel('Bairro')).toHaveValue('Pilarzinho');
+    // "+ Novo endereço" limpa o formulário para digitar outro; escolher de novo preenche.
+    await page.getByTestId('loja-endereco-novo').click();
+    await expect(page.getByLabel('Rua')).toHaveValue('');
+    await expect(page.getByTestId('loja-endereco-novo')).toHaveAttribute('aria-pressed', 'true');
+    await cadastro.nth(1).click();
+    await expect(page.getByLabel('Rua')).toHaveValue('Avenida Fredolin Wolf');
+    const pagina = await page.content();
+    for (const segredo of ['Ana do Cadastro', 'ana@exemplo.com.br', '41999990000', 'C77']) expect(pagina).not.toContain(segredo);
+    // CPF inválido ou que não é cliente: a mesma resposta vazia.
+    expect((await pedir('POST', `/loja/${loja}/cliente/enderecos`, { corpo: { cpf: '111.111.111-11' }, ip: ip() })).j).toEqual({ enderecos: [] });
+    await page.getByText('Retirar no local', { exact: true }).click();
     await page.getByRole('button', { name: /Enviar pedido/ }).click();
     await expect(page.getByRole('heading', { name: /Pedido nº \d+ enviado!/ })).toBeVisible();
     const [salvo] = await sql<{ cliente_documento: string; cliente_farmaerp: { busca: string; codigo: string } }>(`SELECT cliente_documento, cliente_farmaerp FROM pedidos WHERE empresa_id = $1 ORDER BY criado_em DESC LIMIT 1`, [emp.id]);
     expect(salvo.cliente_documento).toBe(CPF_CLIENTE);
     expect(salvo.cliente_farmaerp).toMatchObject({ busca: 'ENCONTRADO', codigo: 'C77' });
-    expect(buscas).toEqual([JSON.stringify({ document: CPF_CLIENTE })]);
-    // Nada do cadastro vai para a página pública.
+    // Uma busca para a lista de endereços, outra ao gravar o pedido.
+    expect(buscas).toEqual([JSON.stringify({ document: CPF_CLIENTE }), JSON.stringify({ document: CPF_CLIENTE })]);
     expect(await page.content()).not.toContain('C77');
 
     // FarmaERP fora do ar: o pedido entra assim mesmo e o caixa procura pelo CPF ao receber.

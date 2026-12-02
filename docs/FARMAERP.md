@@ -176,8 +176,13 @@ número, até 40 caracteres de letras, números, `.`, `_` e `-`) ou `{"customer"
 
 - **Nunca impede o pedido:** qualquer outra resposta, demora de mais de 5 s ou erro de rede conta como
   "não deu para consultar", e o pedido entra assim mesmo.
-- **Nada do cadastro vai para a página:** a busca roda só no servidor. Uma página pública que devolvesse
-  nome ou endereço por CPF deixaria qualquer um consultar os clientes da farmácia.
+- **Endereços na página, e só eles:** quando o cliente digita um CPF válido, a loja chama
+  `POST /api/loja/{código}/cliente/enderecos` (`{"cpf": "..."}`, 10 por minuto) e o Flow faz a mesma busca.
+  Os endereços de `customer.addresses` (até 10, o principal primeiro; `number` vazio ou "S/N" vira sem
+  número, `reference` vai junto do complemento) aparecem para escolher, com "+ Novo endereço" para digitar
+  outro. Nome, telefones, e-mail e código nunca saem do servidor. Não achou, falhou ou CPF inválido: a
+  mesma lista vazia. **Decisão do dono do sistema:** quem souber o CPF de alguém vê os endereços cadastrados
+  dessa pessoa nas lojas com o FarmaERP.
 - **O CPF vai no corpo, assinado**, nunca no endereço, e não aparece no log do Flow.
 - **No pedido** (`GET /orders`), `customer` ganhou:
   - `document`: o CPF, só dígitos;

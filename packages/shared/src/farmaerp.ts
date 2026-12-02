@@ -1,4 +1,4 @@
-import { formatarCentavos, MAX_ITENS_CARRINHO, quantidadeValida, ROTULO_PAGAMENTO, type ColunasCatalogo, type EnderecoPedido, type FormaPagamento, type ItemConferido, type ModalidadeEntrega, type SituacaoPedido } from './pedidos';
+import { formatarCentavos, LIMITES_DADOS_PEDIDO, MAX_ITENS_CARRINHO, normalizarCep, quantidadeValida, ROTULO_PAGAMENTO, UFS, type ColunasCatalogo, type EnderecoPedido, type FormaPagamento, type ItemConferido, type ModalidadeEntrega, type SituacaoPedido } from './pedidos';
 import { LIMITE_MOTIVO_CANCELAMENTO, situacaoFinal } from './pedidos-painel';
 import type { Registro } from './etiquetas/tipos';
 import { normalizarCnpj, validarCnpj } from './cnpj';
@@ -438,6 +438,53 @@ export function clienteDaRespostaFarmaerp(json: unknown): string | null | undefi
   const code = (c as { code?: unknown }).code;
   const texto = typeof code === 'number' && Number.isSafeInteger(code) ? String(code) : typeof code === 'string' ? code.trim() : '';
   return /^[A-Za-z0-9._-]{1,40}$/.test(texto) ? texto : undefined;
+}
+
+/** Até quantos endereços do cadastro a loja mostra para o cliente escolher. */
+export const MAX_ENDERECOS_CLIENTE_FARMAERP = 10;
+
+/**
+ * Endereços do cadastro na resposta da busca (`customer.addresses`, o principal primeiro), no formato
+ * da loja. Sem número ou "S/N" vira "sem número"; a referência vai junto do complemento. Endereço sem
+ * rua ou cidade, ou repetido, fica de fora; o cliente completa o que faltar (CEP, bairro) na página.
+ */
+export function enderecosDaRespostaFarmaerp(json: unknown): EnderecoPedido[] {
+  if (!json || typeof json !== 'object' || Array.isArray(json)) return [];
+  const c = (json as { customer?: unknown }).customer;
+  if (!c || typeof c !== 'object' || Array.isArray(c)) return [];
+  const lista = (c as { addresses?: unknown }).addresses;
+  if (!Array.isArray(lista)) return [];
+  const L = LIMITES_DADOS_PEDIDO;
+  const texto = (v: unknown, max: number) => (typeof v === 'string' || typeof v === 'number' ? String(v).replace(/\s+/g, ' ').trim().slice(0, max) : '');
+  const vistos = new Set<string>();
+  const saida: EnderecoPedido[] = [];
+  for (const a of lista) {
+    if (saida.length >= MAX_ENDERECOS_CLIENTE_FARMAERP) break;
+    if (!a || typeof a !== 'object' || Array.isArray(a)) continue;
+    const x = a as Record<string, unknown>;
+    const rua = texto(x.street, L.rua);
+    const cidade = texto(x.city, L.cidade);
+    if (!rua || !cidade) continue;
+    const numeroLido = texto(x.number ?? x.street_number, 20);
+    const semNumero = !numeroLido || /^s\.?\s*\/?\s*n\.?[º°o]?$|^sem\s+n[uú]mero$/i.test(numeroLido);
+    const uf = texto(x.state, 2).toUpperCase();
+    const complemento = [texto(x.complement, L.complemento), texto(x.reference, L.complemento)].filter(Boolean).join('. ').slice(0, L.complemento);
+    const e: EnderecoPedido = {
+      cep: normalizarCep(texto(x.postal_code, 20)) ?? '',
+      rua,
+      numero: semNumero ? '' : numeroLido.slice(0, L.numero),
+      semNumero,
+      complemento,
+      bairro: texto(x.district, L.bairro),
+      cidade,
+      uf: (UFS as readonly string[]).includes(uf) ? uf : '',
+    };
+    const chave = [e.cep, e.rua, e.numero, e.complemento].join('|').toLowerCase();
+    if (vistos.has(chave)) continue;
+    vistos.add(chave);
+    saida.push(e);
+  }
+  return saida;
 }
 
 /** O que o pedido guardou da busca, lido do JSON do banco (fora do formato = não consultado). */

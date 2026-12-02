@@ -2,6 +2,7 @@ import { useCallback, useEffect, useMemo, useRef, useState, type ReactNode } fro
 import {
   caminhoAcompanhamento,
   cpfDoCliente,
+  enderecoEmTexto,
   documentoDoTomador,
   itensParaRepetir,
   LIMITE_OBSERVACAO_ITEM,
@@ -655,6 +656,24 @@ function Finalizar({
   // CPF/CNPJ (obrigatório, só CPF, quando a loja é do FarmaERP): não fica guardado no aparelho.
   const [documento, setDocumento] = useState('');
   const [cepSituacao, setCepSituacao] = useState<string | null>(null);
+  // Loja do FarmaERP: os endereços do cadastro do cliente, pelo CPF digitado (só nesta tela, nada guardado).
+  const [cadastrados, setCadastrados] = useState<{ cpf: string; enderecos: EnderecoPedido[] } | null>(null);
+  const cpfDigitado = catalogo.pedeCpf ? cpfDoCliente(documento) : null;
+  useEffect(() => {
+    if (!cpfDigitado || cadastrados?.cpf === cpfDigitado) return;
+    let valendo = true;
+    pedir<{ enderecos: EnderecoPedido[] }>(`${codigo}/cliente/enderecos`, { cpf: cpfDigitado })
+      .then((r) => valendo && setCadastrados({ cpf: cpfDigitado, enderecos: r.enderecos }))
+      .catch(() => valendo && setCadastrados({ cpf: cpfDigitado, enderecos: [] }));
+    return () => {
+      valendo = false;
+    };
+  }, [codigo, cpfDigitado, cadastrados?.cpf]);
+  const enderecosDoCadastro = cpfDigitado && cadastrados?.cpf === cpfDigitado ? cadastrados.enderecos : [];
+  const mesmoEndereco = (a: EnderecoPedido, b: EnderecoPedido) =>
+    (['rua', 'numero', 'complemento', 'bairro', 'cidade', 'uf'] as const).every((k) => (a[k] ?? '').trim().toLowerCase() === (b[k] ?? '').trim().toLowerCase()) &&
+    a.semNumero === b.semNumero &&
+    a.cep.replace(/\D/g, '') === b.cep.replace(/\D/g, '');
   const [enviando, setEnviando] = useState(false);
   const [erro, setErro] = useState<string | null>(null);
   const [mudancas, setMudancas] = useState<MudancaCarrinho[]>([]);
@@ -834,6 +853,43 @@ function Finalizar({
 
       {comEndereco && (
         <Bloco titulo="Endereço de entrega">
+          {enderecosDoCadastro.length > 0 && (
+            <div className="space-y-2" data-testid="loja-enderecos-cadastro">
+              <p className="text-sm font-medium text-slate-700">Endereços do seu cadastro</p>
+              {enderecosDoCadastro.map((e, i) => {
+                const escolhido = mesmoEndereco(e, endereco);
+                return (
+                  <button
+                    key={i}
+                    type="button"
+                    data-testid="loja-endereco-cadastro"
+                    aria-pressed={escolhido}
+                    className={`block w-full rounded-md border p-3 text-left text-sm ${escolhido ? 'border-blue-600 bg-blue-50' : 'border-slate-200 bg-white'}`}
+                    onClick={() => {
+                      setEndereco({ ...e, cep: mascaraCep(e.cep) });
+                      setCepSituacao(null);
+                    }}
+                  >
+                    {enderecoEmTexto(e)}
+                    {e.cep && <span className="text-slate-500">, CEP {mascaraCep(e.cep)}</span>}
+                  </button>
+                );
+              })}
+              <button
+                type="button"
+                data-testid="loja-endereco-novo"
+                aria-pressed={!enderecosDoCadastro.some((e) => mesmoEndereco(e, endereco))}
+                className="flex w-full items-center gap-2 rounded-md border border-dashed border-slate-300 bg-white p-3 text-left text-sm font-medium text-blue-700 aria-pressed:border-blue-600 aria-pressed:bg-blue-50"
+                onClick={() => {
+                  setEndereco(ENDERECO_VAZIO);
+                  setCepSituacao(null);
+                }}
+              >
+                <span aria-hidden="true" className="flex h-6 w-6 items-center justify-center rounded-full border border-current text-base leading-none">+</span>
+                Novo endereço
+              </button>
+            </div>
+          )}
           <MinhaLocalizacao valor={localizacao} aoMudar={setLocalizacao} />
           <Rotulo texto="CEP">
             <input

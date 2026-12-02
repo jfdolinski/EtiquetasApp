@@ -1,5 +1,5 @@
 import { randomBytes } from 'node:crypto';
-import { BadRequestException, Body, ConflictException, Controller, Get, HttpException, HttpStatus, Injectable, NotFoundException, Param, Post, Req, Res, ServiceUnavailableException } from '@nestjs/common';
+import { BadRequestException, Body, ConflictException, Controller, Get, HttpCode, HttpException, HttpStatus, Injectable, NotFoundException, Param, Post, Req, Res, ServiceUnavailableException } from '@nestjs/common';
 import { Prisma } from '@prisma/client';
 import { SkipThrottle, Throttle } from '@nestjs/throttler';
 import type { Request, Response } from 'express';
@@ -142,6 +142,12 @@ class NovoPedidoDto implements NovoPedido {
   @IsOptional()
   @IsInt()
   taxaVistaCentavos?: number;
+}
+
+class EnderecosDoClienteDto {
+  @IsString()
+  @MaxLength(20)
+  cpf: string;
 }
 
 class CotacaoDto {
@@ -346,6 +352,18 @@ ${logo ? `<meta property="og:image" content="${e(origem + logo)}">\n` : ''}<meta
     if (problema) throw new BadRequestException(problema);
     const permitidas = modalidadesPermitidas(cfg.modalidades, aberta).filter((m) => m !== 'AGENDADA' || faixas.length > 0);
     return cotarEntrega(this.chamadas, l.empresaId, cfg, permitidas, limpo);
+  }
+
+  /**
+   * Endereços cadastrados no FarmaERP para o CPF digitado na loja (só com a integração ligada, que é
+   * quando a loja pede o CPF). Não achou, falhou ou CPF inválido: lista vazia, igual em todos os casos.
+   * Só os endereços saem: nome, telefone e e-mail do cadastro ficam no servidor.
+   */
+  async enderecosDoCliente(codigo: string, cpf: string, agora = new Date()): Promise<{ enderecos: EnderecoPedido[] }> {
+    const l = await this.loja(codigo, agora);
+    const documento = cpfDoCliente(cpf);
+    if (!documento || !(await this.clientesFarmaerp.pedidosDescem(l.empresaId))) return { enderecos: [] };
+    return { enderecos: await this.clientesFarmaerp.enderecos(l.empresaId, documento) };
   }
 
   async criar(codigo: string, dto: NovoPedidoDto, ip: string, agora = new Date()): Promise<PedidoCriado> {
@@ -614,6 +632,14 @@ export class LojaController {
   @Throttle({ default: { limit: 20, ttl: 60_000 } })
   cotacao(@Param('codigo') codigo: string, @Body() dto: CotacaoDto) {
     return this.loja.cotacao(codigo, dto.endereco);
+  }
+
+  @Post(':codigo/cliente/enderecos')
+  @Publico()
+  @HttpCode(200)
+  @Throttle({ default: { limit: 10, ttl: 60_000 } })
+  enderecosDoCliente(@Param('codigo') codigo: string, @Body() dto: EnderecosDoClienteDto) {
+    return this.loja.enderecosDoCliente(codigo, dto.cpf);
   }
 
   @Post(':codigo/pedidos')
