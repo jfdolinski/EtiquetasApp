@@ -2,6 +2,7 @@ import { formatarCentavos, MAX_ITENS_CARRINHO, quantidadeValida, ROTULO_PAGAMENT
 import { LIMITE_MOTIVO_CANCELAMENTO, situacaoFinal } from './pedidos-painel';
 import type { Registro } from './etiquetas/tipos';
 import { normalizarCnpj, validarCnpj } from './cnpj';
+import { cpfValido } from './entregas';
 
 /**
  * Integração com o FarmaERP (ERP de farmácia), contrato em docs/FARMAERP.md. Cada filial do FarmaERP
@@ -312,8 +313,85 @@ export interface PedidoFarmaerp {
   delivery_address?: string;
   prepaid: boolean;
   note: string;
-  customer: { name: string; document: string | null; phone: string | null; email: string | null };
+  customer: {
+    name: string;
+    document: string | null;
+    phone: string | null;
+    email: string | null;
+    /** Código do cadastro no FarmaERP achado pelo CPF ao fazer o pedido; nulo sem cadastro ou sem consulta. */
+    code: string | null;
+    /** true: achou o cadastro; false: não achou (o FarmaERP cadastra com estes dados); null: não deu para consultar. */
+    found: boolean | null;
+    /** Endereço em partes, para o cadastro (só na entrega). */
+    address?: EnderecoClienteFarmaerp;
+  };
   items: { barcode: string | null; product_code: string | null; quantity: string; unit_price: string }[];
+}
+
+export interface EnderecoClienteFarmaerp {
+  postal_code: string | null;
+  street: string;
+  number: string | null;
+  complement: string | null;
+  district: string | null;
+  city: string;
+  state: string;
+}
+
+export function enderecoDoCliente(e: EnderecoPedido): EnderecoClienteFarmaerp {
+  const cep = (e.cep ?? '').replace(/\D/g, '');
+  return {
+    postal_code: cep.length === 8 ? cep : null,
+    street: (e.rua ?? '').trim(),
+    number: e.semNumero ? null : (e.numero ?? '').trim() || null,
+    complement: (e.complemento ?? '').trim() || null,
+    district: (e.bairro ?? '').trim() || null,
+    city: (e.cidade ?? '').trim(),
+    state: (e.uf ?? '').trim().toUpperCase(),
+  };
+}
+
+// Cliente do pedido no cadastro do FarmaERP ---------------------------------------------------
+
+/** O que a busca pelo CPF achou, guardado no pedido (`pedidos.cliente_farmaerp`). */
+export type BuscaClienteFarmaerp = 'ENCONTRADO' | 'NAO_ENCONTRADO' | 'FALHOU';
+export interface ClienteFarmaerp {
+  busca: BuscaClienteFarmaerp;
+  /** Código do cadastro no FarmaERP, quando achou. */
+  codigo: string | null;
+  em: string;
+}
+
+export const MENSAGEM_CPF_OBRIGATORIO = 'Informe o seu CPF. Se o campo não aparece, atualize a página.';
+
+/** CPF só com os dígitos, ou nulo se não for válido. */
+export function cpfDoCliente(v: string | null | undefined): string | null {
+  const d = (v ?? '').replace(/\D/g, '');
+  return cpfValido(d) ? d : null;
+}
+
+export const urlDosClientesFarmaerp = (apiUrl: string, filialId: string) => `${apiUrl.replace(/\/+$/, '')}/integrations/flow/branches/${filialId}/customers/lookup`;
+
+/**
+ * Resposta da busca do cliente: `{ "customer": { "code": "123" } }` ou `{ "customer": null }`.
+ * Devolve o código, null (não achou) ou undefined (resposta fora do contrato).
+ */
+export function clienteDaRespostaFarmaerp(json: unknown): string | null | undefined {
+  if (!json || typeof json !== 'object' || Array.isArray(json) || !('customer' in json)) return undefined;
+  const c = (json as { customer: unknown }).customer;
+  if (c === null) return null;
+  if (!c || typeof c !== 'object' || Array.isArray(c)) return undefined;
+  const code = (c as { code?: unknown }).code;
+  const texto = typeof code === 'number' && Number.isSafeInteger(code) ? String(code) : typeof code === 'string' ? code.trim() : '';
+  return /^[A-Za-z0-9._-]{1,40}$/.test(texto) ? texto : undefined;
+}
+
+/** O que o pedido guardou da busca, lido do JSON do banco (fora do formato = não consultado). */
+export function clienteFarmaerpGuardado(v: unknown): ClienteFarmaerp | null {
+  if (!v || typeof v !== 'object' || Array.isArray(v)) return null;
+  const c = v as Partial<ClienteFarmaerp>;
+  if (!['ENCONTRADO', 'NAO_ENCONTRADO', 'FALHOU'].includes(c.busca as string) || typeof c.em !== 'string') return null;
+  return { busca: c.busca as BuscaClienteFarmaerp, codigo: c.busca === 'ENCONTRADO' && typeof c.codigo === 'string' ? c.codigo : null, em: c.em };
 }
 
 export function enderecoEmTexto(e: EnderecoPedido): string {
@@ -338,10 +416,11 @@ export function notaDoPedido(p: { observacao: string; pagamento: string; trocoPa
 }
 
 export function pedidoParaFarmaerp(
-  p: { numero: number; modalidade: string; endereco: EnderecoPedido | null; observacao: string; pagamento: string; trocoParaCentavos: number | null; taxaCentavos: number; descontoCentavos: number; clienteNome: string; clienteDocumento: string | null; clienteTelefone: string; itens: ItemConferido[] },
+  p: { numero: number; modalidade: string; endereco: EnderecoPedido | null; observacao: string; pagamento: string; trocoParaCentavos: number | null; taxaCentavos: number; descontoCentavos: number; clienteNome: string; clienteDocumento: string | null; clienteTelefone: string; clienteFarmaerp?: unknown; itens: ItemConferido[] },
   status: 'new' | 'cancelled',
 ): PedidoFarmaerp {
   const entrega = p.modalidade !== 'RETIRADA';
+  const cliente = clienteFarmaerpGuardado(p.clienteFarmaerp);
   return {
     id: String(p.numero),
     status,
@@ -349,7 +428,15 @@ export function pedidoParaFarmaerp(
     ...(entrega && p.endereco ? { delivery_address: enderecoEmTexto(p.endereco) } : {}),
     prepaid: false,
     note: notaDoPedido(p),
-    customer: { name: p.clienteNome, document: p.clienteDocumento?.replace(/\D/g, '') || null, phone: p.clienteTelefone.replace(/\D/g, '') || null, email: null },
+    customer: {
+      name: p.clienteNome,
+      document: p.clienteDocumento?.replace(/\D/g, '') || null,
+      phone: p.clienteTelefone.replace(/\D/g, '') || null,
+      email: null,
+      code: cliente?.codigo ?? null,
+      found: cliente?.busca === 'ENCONTRADO' ? true : cliente?.busca === 'NAO_ENCONTRADO' ? false : null,
+      ...(entrega && p.endereco ? { address: enderecoDoCliente(p.endereco) } : {}),
+    },
     items: p.itens.map((i) => ({ barcode: i.codigoBarras?.trim() || null, product_code: i.codigo?.trim() || null, quantity: String(i.quantidade), unit_price: decimalDosCentavos(i.precoCentavos) })),
   };
 }

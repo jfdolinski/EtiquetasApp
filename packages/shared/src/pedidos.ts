@@ -892,6 +892,8 @@ export interface CatalogoPublico {
   whatsappLoja: string | null;
   /** A loja emite nota fiscal dos pedidos: o cliente pode informar CPF ou CNPJ. */
   pedeDocumento?: boolean;
+  /** Os pedidos descem para o FarmaERP: CPF obrigatório (só CPF), que também vai na nota. */
+  pedeCpf?: boolean;
   faixas: FaixaAgendamento[];
   pedidoMinimoCentavos: number | null;
   itens: ItemCatalogo[];

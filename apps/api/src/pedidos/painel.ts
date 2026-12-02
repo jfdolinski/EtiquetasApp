@@ -38,6 +38,7 @@ import {
   type TrabalhoResumo,
   MENSAGEM_PEDIDO_NO_CAIXA,
   pedidoNoCaixaFarmaerp,
+  clienteFarmaerpGuardado,
 } from '@etiquetas/shared';
 import { caixaFarmaerpDesde } from '../farmaerp/caixa';
 import { EmpresaAtual, PermitidoNoApp, RequerPermissao, UsuarioAtual } from '../auth/decorators';
@@ -121,6 +122,8 @@ const SELECAO = {
   erpOrcamento: true,
   erpResultado: true,
   erpAckEm: true,
+  clienteDocumento: true,
+  clienteFarmaerp: true,
   historico: true,
   aceitoPorId: true,
   aceitoPor: { select: { nome: true, codigoErp: true } },
@@ -250,6 +253,8 @@ export class PainelPedidosService {
       respostaProposta: (p.respostaProposta as { aceita: boolean; em: string } | null) ?? null,
       motivoCancelamento: p.motivoCancelamento,
       farmaerp: p.erpResultado && p.erpAckEm ? { orcamento: p.erpOrcamento, resultado: p.erpResultado, em: p.erpAckEm.toISOString() } : null,
+      clienteDocumento: p.clienteDocumento,
+      clienteFarmaerp: clienteFarmaerpGuardado(p.clienteFarmaerp),
       historico: (p.historico as unknown as EventoPedido[]) ?? [],
       faixas: situacaoFinal(p.situacao as SituacaoPedido) ? [] : await this.faixas(empresaId),
     };

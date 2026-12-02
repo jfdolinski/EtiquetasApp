@@ -105,10 +105,10 @@ export class ManutencaoService implements OnApplicationBootstrap, OnModuleDestro
       await this.prisma.quedaTela.deleteMany({ where: { fim: { lt: antes(RETENCAO_LISTAS_DIAS) } } });
       // Foto em uso é conferida todo mês: parada há dois meses, nenhum conteúdo a pede mais.
       await this.prisma.fotoProdutoTela.deleteMany({ where: { verificadoEm: { lt: antes(RETENCAO_FOTOS_TELA_DIAS) } } });
-      // Pedido terminado guarda número e valores; nome, telefone, endereço e observação do cliente saem (LGPD).
+      // Pedido terminado guarda número e valores; nome, telefone, CPF, endereço e observação do cliente saem (LGPD).
       await this.prisma.pedido.updateMany({
         where: { situacao: { in: ['CONCLUIDO', 'CANCELADO'] }, atualizadoEm: { lt: antes(RETENCAO_DADOS_PEDIDO_DIAS) }, clienteTelefone: { not: '' } },
-        data: { clienteNome: 'Dados apagados', clienteTelefone: '', endereco: Prisma.DbNull, observacao: '' },
+        data: { clienteNome: 'Dados apagados', clienteTelefone: '', clienteDocumento: null, clienteFarmaerp: Prisma.DbNull, endereco: Prisma.DbNull, observacao: '' },
       });
       this.log.log(`Faxina: ${r.conteudos} conteúdo(s), ${r.auditoria} registro(s) de auditoria, ${r.listas} lista(s).`);
     } catch (e) {

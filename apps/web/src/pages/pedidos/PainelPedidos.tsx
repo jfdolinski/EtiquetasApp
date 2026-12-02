@@ -261,6 +261,16 @@ function DetalhePedido({ id }: { id: string }) {
         <div className="space-y-1 text-sm">
           <h3 className="font-semibold text-slate-900">Cliente</h3>
           <p>{p.clienteNome}</p>
+          {p.clienteDocumento && <p>{p.clienteDocumento.length === 11 ? `CPF ${p.clienteDocumento.replace(/(\d{3})(\d{3})(\d{3})(\d{2})/, '$1.$2.$3-$4')}` : `CNPJ ${p.clienteDocumento}`}</p>}
+          {p.clienteFarmaerp && (
+            <p className="text-xs text-slate-600" data-testid="cliente-farmaerp">
+              {p.clienteFarmaerp.busca === 'ENCONTRADO'
+                ? `Cadastro no FarmaERP: código ${p.clienteFarmaerp.codigo}`
+                : p.clienteFarmaerp.busca === 'NAO_ENCONTRADO'
+                  ? 'Sem cadastro no FarmaERP: o caixa cadastra com estes dados ao receber o pedido.'
+                  : 'Não deu para consultar o cadastro no FarmaERP: o caixa procura pelo CPF ao receber o pedido.'}
+            </p>
+          )}
           {p.clienteTelefone && (
             <p className="flex flex-wrap items-center gap-2">
               {formatarCelular(p.clienteTelefone)}

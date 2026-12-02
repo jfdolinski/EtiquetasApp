@@ -153,6 +153,41 @@ O ack `cancelled` confirma o cancelamento; os outros resultados confirmam o pedi
 resultado aparecem no detalhe do pedido. Uma mudança nos itens feita no Flow depois do ack não desce;
 com o andamento pelo caixa (abaixo), a loja nem muda mais os itens no Flow.
 
+### Cliente do pedido (CPF)
+
+Com a chave do FarmaERP gerada, a página da loja (`/loja/<codigo>`) **exige o CPF** (só CPF, conferido
+pelos dígitos; serve também para a nota fiscal). Sem a chave, segue como antes: CPF ou CNPJ opcional,
+só quando a loja emite nota. A venda do vendedor pelo aplicativo não pede CPF.
+
+Ao gravar o pedido, o servidor do Flow procura o cliente no FarmaERP:
+
+```
+POST {Endereço da API do FarmaERP}/integrations/flow/branches/{ID da filial}/customers/lookup
+X-Flow-Timestamp: 1764500000
+X-Flow-Signature: sha256=<HMAC-SHA256 de "{timestamp}.{corpo}" com a chave da filial>
+
+{"document": "52998224725"}
+```
+
+Resposta `200`: `{"customer": {"code": "123"}}` (achou; `code` é o código do cadastro, texto ou
+número, até 40 caracteres de letras, números, `.`, `_` e `-`) ou `{"customer": null}` (não achou).
+
+- **Nunca impede o pedido:** qualquer outra resposta, demora de mais de 5 s ou erro de rede conta como
+  "não deu para consultar", e o pedido entra assim mesmo.
+- **Nada do cadastro vai para a página:** a busca roda só no servidor. Uma página pública que devolvesse
+  nome ou endereço por CPF deixaria qualquer um consultar os clientes da farmácia.
+- **O CPF vai no corpo, assinado**, nunca no endereço, e não aparece no log do Flow.
+- **No pedido** (`GET /orders`), `customer` ganhou:
+  - `document`: o CPF, só dígitos;
+  - `code`: o código achado, ou `null`;
+  - `found`: `true` (achou), `false` (não achou: o FarmaERP cadastra com `name`, `document`, `phone` e
+    `address`) ou `null` (não deu para consultar: o FarmaERP procura pelo `document` ao receber);
+  - `address` (só na entrega): `postal_code` (8 dígitos ou `null`), `street`, `number` (`null` sem
+    número), `complement`, `district`, `city` e `state` (UF).
+- **No painel** o pedido mostra o CPF e o resultado ("Cadastro no FarmaERP: código 123", "Sem cadastro
+  no FarmaERP…" ou "Não deu para consultar…"). Fica em `pedidos.cliente_farmaerp`.
+- **LGPD:** a faxina de 180 dias apaga o CPF e o resultado junto com nome, telefone e endereço.
+
 ### Andamento do pedido pelo caixa
 
 `POST /erp/v1/orders/{id}/status`, com o `id` de `GET /orders`:

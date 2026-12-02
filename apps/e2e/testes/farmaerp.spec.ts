@@ -225,9 +225,11 @@ async function lojaDePedidos(empresa: EmpresaTeste): Promise<string> {
   return codigo;
 }
 
-async function novoPedido(loja: string, empresaId: string) {
+const CPF_CLIENTE = '52998224725';
+
+async function novoPedido(loja: string, empresaId: string, documento = '529.982.247-25') {
   const endereco = { cep: '80000000', rua: 'Rua Exemplo', numero: '50', semNumero: false, complemento: '', bairro: 'Centro', cidade: 'Curitiba', uf: 'PR' };
-  const r = await pedir('POST', `/loja/${loja}/pedidos`, { corpo: { itens: [{ codigo: '10', quantidade: 1, precoCentavos: 1290 }], nome: 'João Exemplo', telefone: '41988880000', modalidade: 'ENTREGA', endereco, agendamento: null, pagamento: 'DINHEIRO', trocoParaCentavos: 10000, observacao: 'Sem troco para 100' }, ip: ip() });
+  const r = await pedir('POST', `/loja/${loja}/pedidos`, { corpo: { itens: [{ codigo: '10', quantidade: 1, precoCentavos: 1290 }], nome: 'João Exemplo', telefone: '41988880000', modalidade: 'ENTREGA', endereco, agendamento: null, pagamento: 'DINHEIRO', trocoParaCentavos: 10000, observacao: 'Sem troco para 100', documento }, ip: ip() });
   expect(r.status, JSON.stringify(r.j)).toBe(201);
   return (await sql<{ id: string; numero: number }>(`SELECT id, numero FROM pedidos WHERE empresa_id = $1 ORDER BY criado_em DESC LIMIT 1`, [empresaId]))[0];
 }
@@ -241,6 +243,10 @@ test('FarmaERP: pedidos pendentes com ack e webhook assinado que aguenta o 404',
     req.on('data', (p) => (corpo += p));
     req.on('end', () => {
       recebidos.push({ url: req.url ?? '', corpo, cabecalhos: req.headers });
+      if (req.url?.endsWith('/customers/lookup')) {
+        const achou = (JSON.parse(corpo) as { document: string }).document === CPF_CLIENTE;
+        return void res.writeHead(200, { 'Content-Type': 'application/json' }).end(JSON.stringify({ customer: achou ? { code: 'C77', name: 'João' } : null }));
+      }
       // A rota do FarmaERP ainda não existe: os primeiros avisos dão 404 e a fila tenta de novo.
       if (respostas404-- > 0) res.writeHead(404).end();
       else res.writeHead(200).end('ok');
@@ -273,10 +279,26 @@ test('FarmaERP: pedidos pendentes com ack e webhook assinado que aguenta o 404',
         delivery_address: 'Rua Exemplo, 50 - Centro - Curitiba/PR',
         prepaid: false,
         note: 'Sem troco para 100; Pagamento: Dinheiro, troco para R$ 100,00; Taxa de entrega R$ 5,00',
-        customer: { name: 'João Exemplo', document: null, phone: '41988880000', email: null },
+        customer: {
+          name: 'João Exemplo', document: CPF_CLIENTE, phone: '41988880000', email: null, code: 'C77', found: true,
+          address: { postal_code: '80000000', street: 'Rua Exemplo', number: '50', complement: null, district: 'Centro', city: 'Curitiba', state: 'PR' },
+        },
         items: [{ barcode: '7890000000001', product_code: '10', quantity: '1', unit_price: '12.90' }],
       },
     ]);
+    // A busca do cliente foi assinada como o webhook, com o CPF só no corpo.
+    const busca = recebidos.filter((r) => r.url.endsWith('/customers/lookup')).at(-1)!;
+    expect(busca.url).toBe(`/integrations/flow/branches/${filial}/customers/lookup`);
+    expect(JSON.parse(busca.corpo)).toEqual({ document: CPF_CLIENTE });
+    const mBusca = busca.cabecalhos['x-flow-timestamp'] as string;
+    expect(busca.cabecalhos['x-flow-signature']).toBe(`sha256=${createHmac('sha256', chave).update(`${mBusca}.${busca.corpo}`).digest('hex')}`);
+    // CPF que o FarmaERP não conhece: o pedido desce com found false, para o caixa cadastrar.
+    const semCadastro = await novoPedido(loja, emp.id, '111.444.777-35');
+    expect((await erp('/orders?status=pending', { chave })).j.orders).toEqual(expect.arrayContaining([
+      expect.objectContaining({ id: String(semCadastro.numero), customer: expect.objectContaining({ document: '11144477735', code: null, found: false }) }),
+    ]));
+    expect((await erp(`/orders/${semCadastro.numero}/ack`, { chave, metodo: 'POST', corpo: { quote_code: 'F000124', result: 'created' } })).status).toBe(200);
+    expect((await pedir('GET', `/pedidos/${semCadastro.id}`, { token: emp.adminToken })).j).toMatchObject({ clienteDocumento: '11144477735', clienteFarmaerp: { busca: 'NAO_ENCONTRADO', codigo: null } });
     expect(await erp('/orders?status=todos', { chave })).toEqual({ status: 422, j: { code: 'INVALID_STATUS' } });
     expect(await erp(`/orders/${p1.numero}/ack`, { chave, metodo: 'POST', corpo: { quote_code: 'F000123', result: 'talvez' } })).toEqual({ status: 422, j: { code: 'INVALID_RESULT' } });
     expect(await erp('/orders/999999/ack', { chave, metodo: 'POST', corpo: { quote_code: 'F1', result: 'created' } })).toEqual({ status: 404, j: { code: 'NOT_FOUND' } });
@@ -840,5 +862,70 @@ test('Conexão com a API do FarmaERP: avulsa, posts e telas buscam os produtos d
     expect(erros).toEqual([]);
   } finally {
     await new Promise((ok) => servidor.close(ok));
+  }
+});
+
+test('Loja com o FarmaERP: CPF obrigatório e busca do cadastro, que nunca impede o pedido', async ({ page }) => {
+  test.setTimeout(120_000);
+  const buscas: string[] = [];
+  let fora = false;
+  const servidor: Server = createServer((req, res) => {
+    let corpo = '';
+    req.on('data', (p) => (corpo += p));
+    req.on('end', () => {
+      if (!req.url?.endsWith('/customers/lookup')) return void res.writeHead(200).end('ok');
+      buscas.push(corpo);
+      if (fora) return void res.writeHead(500).end();
+      res.writeHead(200, { 'Content-Type': 'application/json' }).end(JSON.stringify({ customer: { code: 'C77' } }));
+    });
+  });
+  await new Promise<void>((ok) => servidor.listen(PORTA, ok));
+  try {
+    const { emp } = await lojaFarmaerp();
+    expect((await pedir('PUT', '/entregas/farmaerp', { token: emp.adminToken, corpo: { filialId: randomUUID(), apiUrl: 'https://erp.exemplo.com.br', chamarAutomatico: false } })).status).toBe(200);
+    await sql(`UPDATE integracoes_farmaerp SET api_url = $2 WHERE empresa_id = $1`, [emp.id, `http://localhost:${PORTA}`]);
+    const loja = await lojaDePedidos(emp);
+    expect((await pedir('GET', `/loja/${loja}`)).j.pedeCpf).toBe(true);
+    // Página aberta antes da mudança (sem o campo): a API recusa com o recado.
+    const semCpf = await pedir('POST', `/loja/${loja}/pedidos`, { corpo: { itens: [{ codigo: '10', quantidade: 1, precoCentavos: 1290 }], nome: 'Ana', telefone: '41988880000', modalidade: 'RETIRADA', endereco: null, agendamento: null, pagamento: 'PIX', trocoParaCentavos: null, observacao: '' }, ip: ip() });
+    expect(semCpf.status).toBe(400);
+    expect(semCpf.j.message).toMatch(/Informe o seu CPF/);
+
+    await page.goto(`/loja/${loja}`);
+    await page.getByRole('button', { name: 'Adicionar Dipirona 500 mg' }).click();
+    await page.getByRole('button', { name: 'Ver carrinho' }).click();
+    await page.getByRole('button', { name: 'Continuar', exact: true }).click();
+    await page.getByLabel('Nome').fill('Ana Souza');
+    await page.getByLabel('Celular (WhatsApp)').fill('41988880000');
+    await page.getByText('Retirar no local', { exact: true }).click();
+    await expect(page.getByText('Informe o seu CPF.')).toBeVisible();
+    await expect(page.getByRole('button', { name: /Enviar pedido/ })).toBeDisabled();
+    await page.getByTestId('loja-cpf').fill('11111111111');
+    await expect(page.getByTestId('loja-cpf')).toHaveValue('111.111.111-11');
+    await expect(page.getByText('CPF inválido. Confira os números.')).toBeVisible();
+    await page.getByTestId('loja-cpf').fill('52998224725');
+    await page.getByRole('button', { name: /Enviar pedido/ }).click();
+    await expect(page.getByRole('heading', { name: /Pedido nº \d+ enviado!/ })).toBeVisible();
+    const [salvo] = await sql<{ cliente_documento: string; cliente_farmaerp: { busca: string; codigo: string } }>(`SELECT cliente_documento, cliente_farmaerp FROM pedidos WHERE empresa_id = $1 ORDER BY criado_em DESC LIMIT 1`, [emp.id]);
+    expect(salvo.cliente_documento).toBe(CPF_CLIENTE);
+    expect(salvo.cliente_farmaerp).toMatchObject({ busca: 'ENCONTRADO', codigo: 'C77' });
+    expect(buscas).toEqual([JSON.stringify({ document: CPF_CLIENTE })]);
+    // Nada do cadastro vai para a página pública.
+    expect(await page.content()).not.toContain('C77');
+
+    // FarmaERP fora do ar: o pedido entra assim mesmo e o caixa procura pelo CPF ao receber.
+    fora = true;
+    const r = await novoPedido(loja, emp.id);
+    const detalhe = (await pedir('GET', `/pedidos/${r.id}`, { token: emp.adminToken })).j;
+    expect(detalhe.clienteFarmaerp).toMatchObject({ busca: 'FALHOU', codigo: null });
+
+    await entrar(page, emp.adminEmail, emp.adminSenha);
+    await page.getByRole('link', { name: 'Pedidos' }).click();
+    const n = (await sql<{ numero: number }>(`SELECT numero FROM pedidos WHERE empresa_id = $1 AND cliente_farmaerp->>'busca' = 'ENCONTRADO'`, [emp.id]))[0].numero;
+    await page.getByTestId('linha-pedido').filter({ hasText: `nº ${n}` }).click();
+    await expect(page.getByTestId('cliente-farmaerp')).toHaveText('Cadastro no FarmaERP: código C77');
+    await expect(page.getByTestId('detalhe-pedido')).toContainText('CPF 529.982.247-25');
+  } finally {
+    servidor.close();
   }
 });

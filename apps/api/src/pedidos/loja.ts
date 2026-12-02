@@ -6,7 +6,9 @@ import type { Request, Response } from 'express';
 import { IsArray, IsBoolean, IsDateString, IsInt, IsObject, IsOptional, IsString, MaxLength } from 'class-validator';
 import {
   caminhoLogoDaLoja,
+  cpfDoCliente,
   documentoDoTomador,
+  MENSAGEM_CPF_OBRIGATORIO,
   categoriasDoCatalogo,
   descontarReservas,
   reservasDosPedidos,
@@ -57,6 +59,7 @@ import {
   type SituacaoPedido,
 } from '@etiquetas/shared';
 import { empresaBloqueada } from '../auth/acesso-empresa';
+import { ClientesFarmaerpService } from '../farmaerp/clientes';
 import { Publico } from '../auth/decorators';
 import { AuditoriaService } from '../auditoria/auditoria.service';
 import { config } from '../config';
@@ -221,6 +224,7 @@ export class LojaService {
     private readonly ceps: CepService,
     private readonly rastreio: RastreioService,
     private readonly chamadas: ChamadasService,
+    private readonly clientesFarmaerp: ClientesFarmaerpService,
   ) {}
 
   /** O link que não existe e o catálogo fora do ar respondem diferente: o primeiro pode ser um link digitado errado. */
@@ -266,6 +270,7 @@ export class LojaService {
       localRetirada: permitidas.includes('RETIRADA') ? (cfg.localRetirada ?? null) : null,
       whatsappLoja: telefoneDaLoja(cfg.whatsappLoja ?? ''),
       pedeDocumento: await this.emiteNota(l.empresaId),
+      ...((await this.clientesFarmaerp.pedidosDescem(l.empresaId)) ? { pedeCpf: true } : {}),
       faixas: permitidas.includes('AGENDADA') ? faixas : [],
       pedidoMinimoCentavos: cfg.pedidoMinimoCentavos,
       itens,
@@ -360,8 +365,19 @@ ${logo ? `<meta property="og:image" content="${e(origem + logo)}">\n` : ''}<meta
     const taxa = await taxaDoPedido(this.chamadas, l.empresaId, cfg, pedido, 'A taxa de entrega agora depende do endereço. Atualize a página e confira o total.');
     const problema = problemaNoPedido(pedido, itens, { modalidades: cfg.modalidades, aberta, faixas, pedidoMinimoCentavos: cfg.pedidoMinimoCentavos, taxaCentavos: taxa });
     if (problema) throw new BadRequestException(problema);
-    const documento = (dto.documento ?? '').trim() ? documentoDoTomador(dto.documento) : null;
-    if ((dto.documento ?? '').trim() && !documento) throw new BadRequestException('CPF ou CNPJ para a nota fiscal inválido.');
+    // Com o FarmaERP, CPF obrigatório (página aberta antes da mudança manda sem): o caixa acha ou cadastra o cliente por ele.
+    const pedeCpf = await this.clientesFarmaerp.pedidosDescem(l.empresaId);
+    let documento: string | null;
+    if (pedeCpf) {
+      if (!(dto.documento ?? '').trim()) throw new BadRequestException(MENSAGEM_CPF_OBRIGATORIO);
+      documento = cpfDoCliente(dto.documento);
+      if (!documento) throw new BadRequestException('CPF inválido. Confira os números.');
+    } else {
+      documento = (dto.documento ?? '').trim() ? documentoDoTomador(dto.documento) : null;
+      if ((dto.documento ?? '').trim() && !documento) throw new BadRequestException('CPF ou CNPJ para a nota fiscal inválido.');
+    }
+    // Fora da transação: a busca leva até 5 s e não pode prender a linha do número.
+    const clienteFarmaerp = pedeCpf && documento ? await this.clientesFarmaerp.buscar(l.empresaId, documento, agora) : null;
 
     const troco = pedido.pagamento === 'DINHEIRO' ? pedido.trocoParaCentavos : null;
     const totais = totaisDoPedido(itens, taxa, troco);
@@ -382,6 +398,7 @@ ${logo ? `<meta property="og:image" content="${e(origem + logo)}">\n` : ''}<meta
           clienteNome: pedido.nome.trim(),
           clienteTelefone: normalizarCelular(pedido.telefone)!,
           clienteDocumento: documento,
+          ...(clienteFarmaerp ? { clienteFarmaerp: clienteFarmaerp as unknown as Prisma.InputJsonValue } : {}),
           endereco: pedido.modalidade === 'RETIRADA' ? Prisma.DbNull : (pedido.endereco as unknown as Prisma.InputJsonValue),
           modalidade: pedido.modalidade,
           agendamento: pedido.modalidade === 'AGENDADA' ? (pedido.agendamento as unknown as Prisma.InputJsonValue) : Prisma.DbNull,

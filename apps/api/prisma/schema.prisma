@@ -1238,8 +1238,10 @@ model Pedido {
   clienteNome        String           @map("cliente_nome")
   /// Só os 11 dígitos.
   clienteTelefone    String           @map("cliente_telefone")
-  /// CPF ou CNPJ (só dígitos) para a nota fiscal; opcional, informado na loja.
+  /// CPF ou CNPJ (só dígitos) informado na loja: para a nota fiscal e, com o FarmaERP, obrigatório (CPF).
   clienteDocumento   String?          @map("cliente_documento")
+  /// ClienteFarmaerp: a busca do CPF no cadastro do FarmaERP ao gravar o pedido.
+  clienteFarmaerp    Json?            @map("cliente_farmaerp")
   /// EnderecoPedido; nulo na retirada.
   endereco           Json?
   modalidade         String

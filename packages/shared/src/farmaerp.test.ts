@@ -1,5 +1,7 @@
 import { describe, expect, it } from 'vitest';
 import {
+  clienteDaRespostaFarmaerp,
+  cpfDoCliente,
   centavosDoDecimal,
   decimalDosCentavos,
   enderecoEmTexto,
@@ -125,7 +127,10 @@ describe('pedidos para o FarmaERP', () => {
       delivery_address: 'Rua Exemplo, 50 - Centro - Curitiba/PR',
       prepaid: false,
       note: 'Sem troco para 100; Pagamento: Dinheiro, troco para R$ 100,00; Taxa de entrega R$ 5,00',
-      customer: { name: 'João Exemplo', document: null, phone: '41988880000', email: null },
+      customer: {
+        name: 'João Exemplo', document: null, phone: '41988880000', email: null, code: null, found: null,
+        address: { postal_code: '80000000', street: 'Rua Exemplo', number: '50', complement: null, district: 'Centro', city: 'Curitiba', state: 'PR' },
+      },
       items: [{ barcode: '7890000000001', product_code: '123', quantity: '1', unit_price: '12.90' }],
     });
     const retirada = pedidoParaFarmaerp({ ...{ numero: 1, modalidade: 'RETIRADA', endereco: null, observacao: '', pagamento: 'PIX', trocoParaCentavos: null, taxaCentavos: 0, descontoCentavos: 0, clienteNome: 'A', clienteDocumento: '123.456.789-09', clienteTelefone: '', itens: [] } }, 'cancelled');
@@ -394,5 +399,39 @@ describe('conexão do FarmaERP: tabela e filtro da consulta', () => {
     // Código interno ou de barras (sem zeros à esquerda), na ordem da lista.
     expect(nomes({ codigos: ['12', '7891000100103', '10'] })).toEqual(['Gaze', 'Soro', 'Dipirona']);
     expect(nomes({ codigos: ['12', '10'], comEstoque: true, categorias: ['Analgésicos'] })).toEqual(['Dipirona']);
+  });
+});
+
+describe('cliente do pedido no FarmaERP', () => {
+  it('lê a resposta da busca: código, não achou ou fora do contrato', () => {
+    expect(clienteDaRespostaFarmaerp({ customer: { code: '123', name: 'Maria' } })).toBe('123');
+    expect(clienteDaRespostaFarmaerp({ customer: { code: 77 } })).toBe('77');
+    expect(clienteDaRespostaFarmaerp({ customer: null })).toBeNull();
+    expect(clienteDaRespostaFarmaerp({})).toBeUndefined();
+    expect(clienteDaRespostaFarmaerp({ customer: { code: '' } })).toBeUndefined();
+    expect(clienteDaRespostaFarmaerp({ customer: { code: 'a b' } })).toBeUndefined();
+    expect(clienteDaRespostaFarmaerp(null)).toBeUndefined();
+  });
+
+  it('CPF só com dígitos válidos', () => {
+    expect(cpfDoCliente('529.982.247-25')).toBe('52998224725');
+    expect(cpfDoCliente('111.111.111-11')).toBeNull();
+    expect(cpfDoCliente('11.222.333/0001-81')).toBeNull();
+    expect(cpfDoCliente('')).toBeNull();
+  });
+
+  it('o pedido leva o código achado, se achou, e o endereço em partes para o cadastro', () => {
+    const base = { numero: 5, modalidade: 'ENTREGA', observacao: '', pagamento: 'PIX', trocoParaCentavos: null, taxaCentavos: 0, descontoCentavos: 0, clienteNome: 'Maria', clienteDocumento: '52998224725', clienteTelefone: '43999998888', itens: [] };
+    const endereco = { cep: '86160000', rua: 'Rua A', numero: '', semNumero: true, complemento: '', bairro: 'Centro', cidade: 'Porecatu', uf: 'pr' };
+    const achou = pedidoParaFarmaerp({ ...base, endereco, clienteFarmaerp: { busca: 'ENCONTRADO', codigo: '321', em: 'x' } }, 'new');
+    expect(achou.customer).toEqual({
+      name: 'Maria', document: '52998224725', phone: '43999998888', email: null, code: '321', found: true,
+      address: { postal_code: '86160000', street: 'Rua A', number: null, complement: null, district: 'Centro', city: 'Porecatu', state: 'PR' },
+    });
+    const novo = pedidoParaFarmaerp({ ...base, modalidade: 'RETIRADA', endereco: null, clienteFarmaerp: { busca: 'NAO_ENCONTRADO', codigo: null, em: 'x' } }, 'new');
+    expect(novo.customer).toMatchObject({ code: null, found: false });
+    expect(novo.customer).not.toHaveProperty('address');
+    expect(pedidoParaFarmaerp({ ...base, endereco: null }, 'new').customer).toMatchObject({ code: null, found: null });
+    expect(pedidoParaFarmaerp({ ...base, endereco: null, clienteFarmaerp: { busca: 'FALHOU', codigo: null, em: 'x' } }, 'new').customer.found).toBeNull();
   });
 });

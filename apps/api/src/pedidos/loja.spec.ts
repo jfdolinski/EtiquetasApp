@@ -58,8 +58,12 @@ function montar(extra: Record<string, unknown> = {}, empresa: Record<string, unk
   const auditoria = { registrar: jest.fn() };
   const chamadas = { taxaAteOCliente: jest.fn(async () => ({ medida: 'ENDERECO', metros: 7000, taxaCentavos: 1000 } as { medida: string; metros: number | null; taxaCentavos: number | null })) };
   const ceps = { consultar: jest.fn(async () => ({ cep: '01001000', rua: 'Praça da Sé', bairro: 'Sé', cidade: 'São Paulo', uf: 'SP' })) };
-  const s = new LojaService(prisma as unknown as PrismaService, auditoria as unknown as AuditoriaService, ceps as unknown as CepService, { doPedido: async () => null } as never, chamadas as never);
-  return { s, prisma, tx, auditoria, ceps, chamadas };
+  const clientes = {
+    pedidosDescem: jest.fn(async () => false),
+    buscar: jest.fn(async () => ({ busca: 'ENCONTRADO', codigo: '321', em: AGORA.toISOString() }) as { busca: string; codigo: string | null; em: string }),
+  };
+  const s = new LojaService(prisma as unknown as PrismaService, auditoria as unknown as AuditoriaService, ceps as unknown as CepService, { doPedido: async () => null } as never, chamadas as never, clientes as never);
+  return { s, prisma, tx, auditoria, ceps, chamadas, clientes };
 }
 
 const ENDERECO = { cep: '01001-000', rua: 'Praça da Sé', numero: '10', semNumero: false, complemento: '', bairro: 'Sé', cidade: 'São Paulo', uf: 'sp', extra: 'x' };
@@ -147,6 +151,32 @@ describe('enviar o pedido', () => {
     expect(data.taxaCentavos).toBe(0);
     expect(data.trocoParaCentavos).toBeNull();
     expect(data.endereco).toBe(Prisma.DbNull);
+  });
+
+  it('com o FarmaERP: o catálogo pede o CPF, o envio exige e guarda a busca do cadastro', async () => {
+    const { s, tx, clientes } = montar();
+    clientes.pedidosDescem.mockResolvedValue(true);
+    expect((await s.catalogo(CODIGO, AGORA)).pedeCpf).toBe(true);
+    await expect(s.criar(CODIGO, PEDIDO as never, 'ip', AGORA)).rejects.toThrow(/Informe o seu CPF/);
+    await expect(s.criar(CODIGO, { ...PEDIDO, documento: '111.111.111-11' } as never, 'ip', AGORA)).rejects.toThrow(/CPF inválido/);
+    // CNPJ serve para a nota, mas aqui é só CPF.
+    await expect(s.criar(CODIGO, { ...PEDIDO, documento: '11.222.333/0001-81' } as never, 'ip', AGORA)).rejects.toThrow(/CPF inválido/);
+    expect(tx.pedido.create).not.toHaveBeenCalled();
+    expect(clientes.buscar).not.toHaveBeenCalled();
+    await s.criar(CODIGO, { ...PEDIDO, documento: '529.982.247-25' } as never, 'ip', AGORA);
+    expect(clientes.buscar).toHaveBeenCalledWith('e1', '52998224725', AGORA);
+    const data = (tx.pedido.create.mock.calls[0] as unknown as [{ data: Record<string, unknown> }])[0].data;
+    expect(data).toMatchObject({ clienteDocumento: '52998224725', clienteFarmaerp: { busca: 'ENCONTRADO', codigo: '321' } });
+  });
+
+  it('sem o FarmaERP: o CPF continua opcional e nada é buscado', async () => {
+    const { s, tx, clientes } = montar();
+    expect((await s.catalogo(CODIGO, AGORA)).pedeCpf).toBeUndefined();
+    await s.criar(CODIGO, PEDIDO as never, 'ip', AGORA);
+    const data = (tx.pedido.create.mock.calls[0] as unknown as [{ data: Record<string, unknown> }])[0].data;
+    expect(data.clienteDocumento).toBeNull();
+    expect(data).not.toHaveProperty('clienteFarmaerp');
+    expect(clientes.buscar).not.toHaveBeenCalled();
   });
 
   it('muitos pedidos do mesmo aparelho na mesma loja: recusa', async () => {

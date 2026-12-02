@@ -192,6 +192,10 @@ export interface PedidoCompleto extends PedidoResumo {
   motivoCancelamento: string | null;
   /** FarmaERP: o orçamento criado no caixa e o resultado da confirmação. */
   farmaerp: { orcamento: string | null; resultado: string; em: string } | null;
+  /** CPF ou CNPJ que o cliente informou (só dígitos). */
+  clienteDocumento?: string | null;
+  /** A busca do CPF no cadastro do FarmaERP feita ao gravar o pedido. */
+  clienteFarmaerp?: { busca: 'ENCONTRADO' | 'NAO_ENCONTRADO' | 'FALHOU'; codigo: string | null; em: string } | null;
   historico: EventoPedido[];
   /** As faixas de agora, para propor outro horário. */
   faixas: FaixaAgendamento[];

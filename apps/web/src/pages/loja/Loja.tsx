@@ -1,6 +1,7 @@
 import { useCallback, useEffect, useMemo, useRef, useState, type ReactNode } from 'react';
 import {
   caminhoAcompanhamento,
+  cpfDoCliente,
   documentoDoTomador,
   itensParaRepetir,
   LIMITE_OBSERVACAO_ITEM,
@@ -604,6 +605,12 @@ interface DadosCliente {
 const ENDERECO_VAZIO: EnderecoPedido = { cep: '', rua: '', numero: '', semNumero: false, complemento: '', bairro: '', cidade: '', uf: '' };
 const CHAVE_CLIENTE = 'etiquetas.loja.cliente';
 
+/** 000.000.000-00 enquanto digita. */
+function mascaraCpf(v: string): string {
+  const d = v.replace(/\D/g, '').slice(0, 11);
+  return [d.slice(0, 3), d.slice(3, 6), d.slice(6, 9)].filter(Boolean).join('.') + (d.length > 9 ? `-${d.slice(9)}` : '');
+}
+
 const mascaraCelular = (v: string) => {
   const d = v.replace(/\D/g, '').slice(0, 11);
   if (d.length <= 2) return d;
@@ -645,7 +652,7 @@ function Finalizar({
   const [trocoTexto, setTrocoTexto] = useState('');
   const [semTroco, setSemTroco] = useState(false);
   const [observacao, setObservacao] = useState('');
-  // CPF/CNPJ na nota: não fica guardado no aparelho.
+  // CPF/CNPJ (obrigatório, só CPF, quando a loja é do FarmaERP): não fica guardado no aparelho.
   const [documento, setDocumento] = useState('');
   const [cepSituacao, setCepSituacao] = useState<string | null>(null);
   const [enviando, setEnviando] = useState(false);
@@ -709,9 +716,11 @@ function Finalizar({
               ? cotando || !falhouCotacao ? 'Calculando a taxa de entrega…' : 'Não deu para calcular a taxa de entrega agora. Confira o endereço ou tente de novo.'
             : pagamento === 'DINHEIRO' && !semTroco && (trocoPara_ === null || troco === null)
               ? `Diga para quanto é o troco (o total é ${formatarCentavos(total)}), ou marque que não precisa.`
-              : documento.trim() && !documentoDoTomador(documento)
-                ? 'CPF ou CNPJ para a nota fiscal inválido (deixe em branco se não quiser).'
-                : null;
+              : catalogo.pedeCpf && !cpfDoCliente(documento)
+                ? documento.trim() ? 'CPF inválido. Confira os números.' : 'Informe o seu CPF.'
+                : !catalogo.pedeCpf && documento.trim() && !documentoDoTomador(documento)
+                  ? 'CPF ou CNPJ para a nota fiscal inválido (deixe em branco se não quiser).'
+                  : null;
 
   const buscarCep = async (cep: string) => {
     const n = normalizarCep(cep);
@@ -776,7 +785,12 @@ function Finalizar({
         <Rotulo texto="Celular (WhatsApp)">
           <input className={campo} type="tel" inputMode="tel" autoComplete="tel-national" placeholder="(11) 98765-4321" value={telefone} onChange={(e) => setTelefone(mascaraCelular(e.target.value))} />
         </Rotulo>
-        {catalogo.pedeDocumento && (
+        {catalogo.pedeCpf ? (
+          <Rotulo texto="CPF">
+            <input className={campo} inputMode="numeric" autoComplete="off" maxLength={14} placeholder="000.000.000-00" data-testid="loja-cpf" value={documento} onChange={(e) => setDocumento(mascaraCpf(e.target.value))} />
+            <span className="mt-1 block text-xs text-slate-500">A loja usa o CPF para achar o seu cadastro (ou fazer um, se for a primeira vez).</span>
+          </Rotulo>
+        ) : catalogo.pedeDocumento && (
           <Rotulo texto="CPF ou CNPJ na nota fiscal (opcional)">
             <input className={campo} inputMode="numeric" maxLength={18} placeholder="Só se quiser a nota no seu nome" value={documento} onChange={(e) => setDocumento(e.target.value)} />
           </Rotulo>
