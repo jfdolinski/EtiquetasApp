@@ -6,7 +6,9 @@ import {
   esperaDoWebhookFarmaerp,
   observacaoDaEntrega,
   pedidoParaFarmaerp,
+  pedidoLiberadoFarmaerp,
   pedidoPendenteFarmaerp,
+  SITUACOES_LIBERADAS_FARMAERP,
   PREFIXO_CHAVE_FARMAERP,
   problemaNaConfigFarmaerp,
   problemaNaEntregaFarmaerp,
@@ -314,14 +316,22 @@ export class FarmaerpService implements OnApplicationBootstrap, OnModuleDestroy 
       where: {
         empresaId: loja.empresaId,
         criadoEm: { gte: i.pedidosDesde },
-        OR: [{ erpAckStatus: null }, { situacao: 'CANCELADO', erpAckStatus: 'new', erpResultado: 'created' }],
+        // Desce só depois de aceito no Flow, sem alteração esperando o cliente (`pedidoLiberadoFarmaerp`).
+        OR: [
+          { erpAckStatus: null, situacao: { in: [...SITUACOES_LIBERADAS_FARMAERP] }, propostaEm: null },
+          { erpAckStatus: null, situacao: 'CANCELADO', OR: [{ aceitoEm: { not: null } }, { erpAvisadoEm: { not: null } }] },
+          { situacao: 'CANCELADO', erpAckStatus: 'new', erpResultado: 'created' },
+        ],
       },
       orderBy: { criadoEm: 'asc' },
       take: 100,
     });
     const orders: PedidoFarmaerp[] = [];
     for (const p of lista) {
-      const status = pedidoPendenteFarmaerp(p.situacao === 'CANCELADO', { status: p.erpAckStatus as 'new' | 'cancelled' | null, resultado: p.erpResultado as ResultadoAck | null });
+      const status = pedidoPendenteFarmaerp(
+        { cancelado: p.situacao === 'CANCELADO', liberado: pedidoLiberadoFarmaerp(p), desceu: !!p.aceitoEm || !!p.erpAvisadoEm },
+        { status: p.erpAckStatus as 'new' | 'cancelled' | null, resultado: p.erpResultado as ResultadoAck | null },
+      );
       if (status) orders.push(pedidoParaFarmaerp({ ...p, endereco: p.endereco as unknown as EnderecoPedido | null, itens: p.itens as unknown as ItemConferido[] }, status));
     }
     return { orders };
@@ -475,9 +485,15 @@ export class FarmaerpService implements OnApplicationBootstrap, OnModuleDestroy 
         });
       }
       if (!loja.pedidosDesde) continue;
-      // Pedido novo: só os do último dia (ligar o webhook depois não manda o passado).
-      const desde = new Date(Math.max(loja.pedidosDesde.getTime(), agora.getTime() - DIA_MS));
-      const pedidos = await this.prisma.pedido.findMany({ where: { empresaId: loja.empresaId, criadoEm: { gte: desde }, erpAvisadoEm: null }, orderBy: { criadoEm: 'asc' }, take: 100, select: { id: true, numero: true } });
+      // Pedido que acabou de descer (aceito no Flow, sem alteração esperando o cliente; ou aceito e já cancelado), mexido no último dia:
+      // ligar o webhook depois não manda o passado. O FarmaERP também busca sozinho a cada 2 minutos.
+      const ontem = new Date(agora.getTime() - DIA_MS);
+      const pedidos = await this.prisma.pedido.findMany({
+        where: { empresaId: loja.empresaId, criadoEm: { gte: loja.pedidosDesde }, atualizadoEm: { gte: ontem }, erpAvisadoEm: null, OR: [{ situacao: { in: [...SITUACOES_LIBERADAS_FARMAERP] }, propostaEm: null }, { situacao: 'CANCELADO', aceitoEm: { not: null } }] },
+        orderBy: { criadoEm: 'asc' },
+        take: 100,
+        select: { id: true, numero: true },
+      });
       for (const p of pedidos) {
         await this.prisma.$transaction(async (tx) => {
           const { count } = await tx.pedido.updateMany({ where: { id: p.id, erpAvisadoEm: null }, data: { erpAvisadoEm: agora } });

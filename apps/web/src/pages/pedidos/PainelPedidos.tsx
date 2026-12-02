@@ -205,7 +205,7 @@ function DetalhePedido({ id }: { id: string }) {
           {proxima && avancar && (
             <Botao disabled={situacao.isPending || p.aguardandoCliente} onClick={() => situacao.mutate({ situacao: proxima })}>{avancar}</Botao>
           )}
-          {!p.aguardandoCliente && <Botao variante="secundario" onClick={() => setPropondo(true)}>Propor alteração</Botao>}
+          {!p.aguardandoCliente && !p.enviadoAoFarmaerp && <Botao variante="secundario" onClick={() => setPropondo(true)}>Propor alteração</Botao>}
           {p.situacao !== 'NOVO' && <Botao variante="secundario" onClick={() => setFolha(true)}>Folha de lançamento</Botao>}
           {podeMudarSituacao(p.situacao, 'CANCELADO') && (
             <Botao

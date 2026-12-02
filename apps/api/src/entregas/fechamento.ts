@@ -369,7 +369,7 @@ export class FechamentoService {
 
   /** O destino já preenchido a partir do pedido: ponto do celular do cliente ou, sem ele, a busca do endereço. */
   async rascunhoDoPedido(empresaId: string, pedidoId: string): Promise<RascunhoDoPedido> {
-    const p = await this.prisma.pedido.findFirst({ where: { id: pedidoId, empresaId }, select: { id: true, numero: true, situacao: true, modalidade: true, endereco: true, clienteNome: true, clienteTelefone: true, observacao: true, criadoEm: true, erpResultado: true } });
+    const p = await this.prisma.pedido.findFirst({ where: { id: pedidoId, empresaId }, select: { id: true, numero: true, situacao: true, modalidade: true, endereco: true, clienteNome: true, clienteTelefone: true, observacao: true, criadoEm: true, erpResultado: true, aceitoEm: true } });
     if (!p) throw new NotFoundException('Pedido não encontrado.');
     if (pedidoNoCaixaFarmaerp(await caixaFarmaerpDesde(this.prisma, empresaId), p)) throw new ConflictException(MENSAGEM_ENTREGA_NO_CAIXA);
     const endereco = p.endereco as unknown as EnderecoPedido | null;

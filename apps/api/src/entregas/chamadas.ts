@@ -469,7 +469,7 @@ export class ChamadasService implements OnApplicationBootstrap, OnModuleDestroy 
 
   /** Pedido da empresa, com entrega, em andamento e sem outra chamada ativa. */
   private async conferirPedido(empresaId: string, pedidoId: string): Promise<string> {
-    const p = await this.prisma.pedido.findFirst({ where: { id: pedidoId, empresaId }, select: { id: true, situacao: true, modalidade: true, endereco: true, criadoEm: true, erpResultado: true } });
+    const p = await this.prisma.pedido.findFirst({ where: { id: pedidoId, empresaId }, select: { id: true, situacao: true, modalidade: true, endereco: true, criadoEm: true, erpResultado: true, aceitoEm: true } });
     if (!p) throw new NotFoundException('Pedido não encontrado.');
     if (pedidoNoCaixaFarmaerp(await caixaFarmaerpDesde(this.prisma, empresaId), p)) throw new ConflictException(MENSAGEM_ENTREGA_NO_CAIXA);
     if (!pedidoPodeChamarEntregador({ modalidade: p.modalidade as ModalidadeEntrega, situacao: p.situacao as SituacaoPedido, endereco: p.endereco as unknown as EnderecoPedido | null })) throw new ConflictException('Só pedido com entrega, em separação ou saindo, chama entregador.');
@@ -841,7 +841,7 @@ export class ChamadasService implements OnApplicationBootstrap, OnModuleDestroy 
     const cfg = await this.empresas.config(empresaId);
     if (!cfg.chamarAoAceitarPedido) return;
     // Pedido do caixa do FarmaERP: a entrega vem de lá (Pedidos do ERP), não chama de novo.
-    const pedido = await this.prisma.pedido.findFirst({ where: { id: pedidoId, empresaId }, select: { criadoEm: true, erpResultado: true } });
+    const pedido = await this.prisma.pedido.findFirst({ where: { id: pedidoId, empresaId }, select: { criadoEm: true, erpResultado: true, aceitoEm: true } });
     if (!pedido || pedidoNoCaixaFarmaerp(await caixaFarmaerpDesde(this.prisma, empresaId), pedido)) return;
     const anotar = async (texto: string) => {
       const e = [{ em: new Date().toISOString(), texto, por: null }];

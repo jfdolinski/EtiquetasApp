@@ -186,6 +186,8 @@ export interface PedidoCompleto extends PedidoResumo {
   /** O link de acompanhamento, para mandar ao cliente. */
   codigoAcompanhamento: string;
   aceitoPorNome: string | null;
+  /** Aceito e enviado ao FarmaERP: não dá mais para propor alteração aqui. */
+  enviadoAoFarmaerp: boolean;
   proposta: (PropostaPedido & { versao: string; autorNome: string | null; diferencas: string[]; totais: TotaisPedido }) | null;
   /** A última resposta do cliente a uma proposta. */
   respostaProposta: { aceita: boolean; em: string } | null;

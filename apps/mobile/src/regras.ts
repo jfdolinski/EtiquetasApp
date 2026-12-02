@@ -241,7 +241,7 @@ export function impressoraDoModelo(escolhida: string | null, padrao: string | nu
 export type SituacaoPedidoApp = 'NOVO' | 'EM_SEPARACAO' | 'PRONTO' | 'CONCLUIDO' | 'CANCELADO';
 
 /** Cópia de packages/shared/src/farmaerp.ts: pedido tratado no caixa do FarmaERP. */
-export const MENSAGEM_PEDIDO_NO_CAIXA = 'Este pedido é tratado no caixa do FarmaERP: aceite, troca e cancelamento são feitos lá, e o cliente acompanha o andamento pelo link.';
+export const MENSAGEM_PEDIDO_NO_CAIXA = 'Este pedido já foi aceito e desceu para o caixa do FarmaERP: daqui em diante, troca e cancelamento são feitos lá, e o cliente acompanha o andamento pelo link.';
 export type ModalidadeApp = 'ENTREGA' | 'AGENDADA' | 'EXPRESSA' | 'RETIRADA';
 
 export const TITULO_MODALIDADE: Record<ModalidadeApp, string> = { ENTREGA: 'Entrega', AGENDADA: 'Entrega agendada', EXPRESSA: 'Entrega expressa', RETIRADA: 'Retirar no local' };

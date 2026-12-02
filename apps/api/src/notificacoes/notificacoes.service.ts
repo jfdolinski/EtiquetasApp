@@ -290,7 +290,7 @@ export class NotificacoesService implements OnApplicationBootstrap, OnModuleDest
       }
       case 'pedido_novo': {
         // O problema é o pedido sem ninguém aceitar: some sozinho quando alguém aceita ou cancela.
-        // Pedido do caixa do FarmaERP é aceito lá: a loja não tem o que fazer aqui.
+        // Pedido que já desceu para o caixa do FarmaERP fica de fora: a loja não tem o que fazer aqui.
         const caixa = foraDoCaixa(await caixaFarmaerpDesde(this.prisma, empresaId));
         const pedidos = await this.prisma.pedido.findMany({ where: { empresaId, situacao: 'NOVO', criadoEm: { lte: atras(regra.limite * 60_000) }, ...caixa }, orderBy: { criadoEm: 'asc' }, take: 50, select: { id: true, numero: true, clienteNome: true, totalCentavos: true, criadoEm: true } });
         return pedidos.map((p) => ({

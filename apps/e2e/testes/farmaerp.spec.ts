@@ -269,6 +269,13 @@ test('FarmaERP: pedidos pendentes com ack e webhook assinado que aguenta o 404',
     expect(await erp(`/orders/${antigo.numero}/ack`, { chave, metodo: 'POST', corpo: { quote_code: 'F1', result: 'created' } })).toEqual({ status: 404, j: { code: 'NOT_FOUND' } });
     await new Promise((r) => setTimeout(r, 50));
     const p1 = await novoPedido(loja, emp.id);
+    // Recebido: fica no Flow até a loja aceitar (e o aviso order.created também espera).
+    expect(await erp('/orders?status=pending', { chave })).toEqual({ status: 200, j: { orders: [] } });
+    const aceitar = (id: string) => pedir('POST', `/pedidos/${id}/situacao`, { token: emp.adminToken, corpo: { situacao: 'EM_SEPARACAO' } });
+    expect((await aceitar(p1.id)).status).toBeLessThan(300);
+    const tarde = await pedir('POST', `/pedidos/${p1.id}/proposta`, { token: emp.adminToken, corpo: { itens: [{ codigo: '10', quantidade: 2 }], modalidade: 'ENTREGA', taxaCentavos: 500, descontoCentavos: 0, agendamento: null, mensagem: 'Tarde demais.' } });
+    expect(tarde.status).toBe(400);
+    expect(tarde.j.message).toMatch(/enviado ao FarmaERP/);
     const pendentes = await erp('/orders?status=pending', { chave });
     expect(pendentes.status).toBe(200);
     expect(pendentes.j.orders).toEqual([
@@ -294,11 +301,16 @@ test('FarmaERP: pedidos pendentes com ack e webhook assinado que aguenta o 404',
     expect(busca.cabecalhos['x-flow-signature']).toBe(`sha256=${createHmac('sha256', chave).update(`${mBusca}.${busca.corpo}`).digest('hex')}`);
     // CPF que o FarmaERP não conhece: o pedido desce com found false, para o caixa cadastrar.
     const semCadastro = await novoPedido(loja, emp.id, '111.444.777-35');
+    expect((await aceitar(semCadastro.id)).status).toBeLessThan(300);
     expect((await erp('/orders?status=pending', { chave })).j.orders).toEqual(expect.arrayContaining([
       expect.objectContaining({ id: String(semCadastro.numero), customer: expect.objectContaining({ document: '11144477735', code: null, found: false }) }),
     ]));
     expect((await erp(`/orders/${semCadastro.numero}/ack`, { chave, metodo: 'POST', corpo: { quote_code: 'F000124', result: 'created' } })).status).toBe(200);
     expect((await pedir('GET', `/pedidos/${semCadastro.id}`, { token: emp.adminToken })).j).toMatchObject({ clienteDocumento: '11144477735', clienteFarmaerp: { busca: 'NAO_ENCONTRADO', codigo: null } });
+    // Cancelado antes de aceitar: nunca desceu, nem como cancelado.
+    const desistiu = await novoPedido(loja, emp.id);
+    expect((await pedir('POST', `/pedidos/${desistiu.id}/situacao`, { token: emp.adminToken, corpo: { situacao: 'CANCELADO', motivo: 'Sem estoque' } })).status).toBeLessThan(300);
+    expect((await erp('/orders?status=pending', { chave })).j.orders.map((o: { id: string }) => o.id)).not.toContain(String(desistiu.numero));
     expect(await erp('/orders?status=todos', { chave })).toEqual({ status: 422, j: { code: 'INVALID_STATUS' } });
     expect(await erp(`/orders/${p1.numero}/ack`, { chave, metodo: 'POST', corpo: { quote_code: 'F000123', result: 'talvez' } })).toEqual({ status: 422, j: { code: 'INVALID_RESULT' } });
     expect(await erp('/orders/999999/ack', { chave, metodo: 'POST', corpo: { quote_code: 'F1', result: 'created' } })).toEqual({ status: 404, j: { code: 'NOT_FOUND' } });
@@ -681,7 +693,7 @@ async function entrar(page: Page, email: string, senha: string) {
   await expect(page.getByRole('link', { name: 'Minha conta' }).first()).toBeVisible();
 }
 
-test('Pedidos no caixa do FarmaERP: o caixa aceita, troca e conclui; a loja só acompanha e o cliente vê', async ({ page }) => {
+test('Pedidos no caixa do FarmaERP: a loja aceita e altera no Flow; depois de descer, o caixa troca e conclui e a loja só acompanha', async ({ page }) => {
   test.setTimeout(120_000);
   const { emp, chave } = await lojaFarmaerp();
   const loja = await lojaDePedidos(emp);
@@ -705,6 +717,24 @@ test('Pedidos no caixa do FarmaERP: o caixa aceita, troca e conclui; a loja só 
   await new Promise((r) => setTimeout(r, 50));
   const p1 = await novoPedido(loja, emp.id);
   const p2 = await novoPedido(loja, emp.id);
+  const pendentes = async () => (await erp('/orders?status=pending', { chave })).j.orders.map((o: { id: string }) => o.id);
+
+  // Recebido: a loja trata no Flow e nada desce. A alteração espera o cliente antes de aceitar.
+  expect(await obter(p1.id)).toMatchObject({ situacao: 'NOVO', noCaixa: false });
+  expect(await pendentes()).not.toContain(String(p1.numero));
+  const proposta = { itens: [{ codigo: '10', quantidade: 2 }], modalidade: 'ENTREGA', taxaCentavos: 500, descontoCentavos: 0, agendamento: null, mensagem: 'Só temos a caixa com 2.' };
+  expect((await pedir('POST', `/pedidos/${p1.id}/proposta`, { token: emp.adminToken, corpo: proposta })).status).toBeLessThan(300);
+  const aceitar = (id: string) => pedir('POST', `/pedidos/${id}/situacao`, { token: emp.adminToken, corpo: { situacao: 'EM_SEPARACAO' } });
+  expect((await aceitar(p1.id)).status).toBe(400);
+  const comProposta = await obter(p1.id);
+  expect((await pedir('POST', `/loja/pedido/${comProposta.codigoAcompanhamento}/resposta`, { corpo: { versao: comProposta.proposta.versao, aceita: true }, ip: ip() })).status).toBeLessThan(300);
+  expect(await pendentes()).not.toContain(String(p1.numero));
+  // Resolvido e aceito: desce com a alteração.
+  expect((await aceitar(p1.id)).status).toBeLessThan(300);
+  expect((await aceitar(p2.id)).status).toBeLessThan(300);
+  const descidos = (await erp('/orders?status=pending', { chave })).j.orders;
+  expect(descidos.find((o: { id: string }) => o.id === String(p1.numero)).items).toEqual([expect.objectContaining({ product_code: '10', quantity: '2' })]);
+  expect(descidos.map((o: { id: string }) => o.id)).toContain(String(p2.numero));
   expect((await erp(`/orders/${p1.numero}/ack`, { chave, metodo: 'POST', corpo: { quote_code: 'F000200', result: 'created' } })).status).toBe(200);
   expect((await erp(`/orders/${p2.numero}/ack`, { chave, metodo: 'POST', corpo: { quote_code: null, result: 'rejected' } })).status).toBe(200);
 
@@ -713,11 +743,11 @@ test('Pedidos no caixa do FarmaERP: o caixa aceita, troca e conclui; a loja só 
   expect(await andamento(antigo.numero, { status: 'accepted', at: agora() })).toEqual({ status: 404, j: { code: 'NOT_FOUND' } });
   expect(await andamento(999999, { status: 'accepted', at: agora() })).toEqual({ status: 404, j: { code: 'NOT_FOUND' } });
 
-  // Aceite no caixa: a loja passa a só acompanhar.
+  // Desceu: a loja passa a só acompanhar; o accepted do caixa repete o que já está e não muda nada.
   expect(await andamento(p1.numero, { status: 'accepted', at: agora() })).toEqual({ status: 200, j: {} });
   let p = await obter(p1.id);
   expect(p).toMatchObject({ situacao: 'EM_SEPARACAO', noCaixa: true });
-  expect(p.historico.at(-1)).toMatchObject({ texto: 'Em separação', por: 'Caixa do FarmaERP' });
+  expect(p.historico.at(-1)).toMatchObject({ texto: 'Em separação' });
   expect((await pedir('GET', '/pedidos', { token: emp.adminToken })).j.find((x: { id: string }) => x.id === p1.id).noCaixa).toBe(true);
   const recusa = await pedir('POST', `/pedidos/${p1.id}/situacao`, { token: emp.adminToken, corpo: { situacao: 'PRONTO' } });
   expect(recusa.status).toBe(400);
@@ -737,7 +767,7 @@ test('Pedidos no caixa do FarmaERP: o caixa aceita, troca e conclui; a loja só 
   p = await obter(p1.id);
   expect(p.totalCentavos).toBe(2 * 1190 + 1500 + 700);
   expect(p.itens.map((i: { codigo: string; quantidade: number }) => [i.codigo, i.quantidade])).toEqual([['10', 2], ['20', 1]]);
-  expect(p.historico.at(-1).texto).toBe('Alterado no caixa: Dipirona 500 mg: 1 → 2; preço de Dipirona 500 mg: R$ 12,90 → R$ 11,90; incluiu Novalgina 1 g (1); taxa de entrega: R$ 5,00 → R$ 7,00');
+  expect(p.historico.at(-1).texto).toBe('Alterado no caixa: preço de Dipirona 500 mg: R$ 12,90 → R$ 11,90; incluiu Novalgina 1 g (1); taxa de entrega: R$ 5,00 → R$ 7,00');
   // Repetido não muda nada; atrasado (accepted depois de ready) também não.
   const eventos = p.historico.length;
   expect((await andamento(p1.numero, { status: 'accepted', at: agora(), items: itens, delivery_fee: '7.00' })).status).toBe(200);

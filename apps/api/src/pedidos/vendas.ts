@@ -257,7 +257,7 @@ export class VendasService {
       where: { empresaId, vendedorId: usuarioId },
       orderBy: { criadoEm: 'desc' },
       take: LIMITE_MINHAS,
-      select: { id: true, numero: true, situacao: true, criadoEm: true, clienteNome: true, modalidade: true, agendamento: true, totalCentavos: true, itens: true, propostaEm: true, erpResultado: true, vendedor: { select: { nome: true } } },
+      select: { id: true, numero: true, situacao: true, criadoEm: true, clienteNome: true, modalidade: true, agendamento: true, totalCentavos: true, itens: true, propostaEm: true, erpResultado: true, aceitoEm: true, vendedor: { select: { nome: true } } },
     });
     return lista.map((p) => ({
       id: p.id,

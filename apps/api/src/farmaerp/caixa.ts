@@ -11,5 +11,11 @@ export async function caixaFarmaerpDesde(prisma: PrismaService | Prisma.Transact
   return i?.chaveHash && i.pedidosDesde && i.pedidosAndamentoDesde ? i.pedidosAndamentoDesde : null;
 }
 
+/** Desde quando os pedidos descem para o FarmaERP (primeira busca, com a chave ativa). Nulo = não descem. */
+export async function pedidosDescemDesde(prisma: PrismaService | Prisma.TransactionClient, empresaId: string): Promise<Date | null> {
+  const i = await prisma.integracaoFarmaerp.findUnique({ where: { empresaId }, select: { chaveHash: true, pedidosDesde: true } });
+  return i?.chaveHash ? i.pedidosDesde : null;
+}
+
 /** Filtro dos pedidos que a loja ainda trata (o contrário de `pedidoNoCaixaFarmaerp`). */
-export const foraDoCaixa = (desde: Date | null): Prisma.PedidoWhereInput => (desde ? { OR: [{ criadoEm: { lt: desde } }, { erpResultado: 'rejected' }] } : {});
+export const foraDoCaixa = (desde: Date | null): Prisma.PedidoWhereInput => (desde ? { OR: [{ criadoEm: { lt: desde } }, { erpResultado: 'rejected' }, { aceitoEm: null, erpResultado: null }] } : {});

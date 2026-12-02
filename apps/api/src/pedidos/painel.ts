@@ -37,10 +37,12 @@ import {
   type SituacaoPedido,
   type TrabalhoResumo,
   MENSAGEM_PEDIDO_NO_CAIXA,
+  pedidoDesceuFarmaerp,
   pedidoNoCaixaFarmaerp,
+  MENSAGEM_ALTERACAO_DEPOIS_DE_DESCER,
   clienteFarmaerpGuardado,
 } from '@etiquetas/shared';
-import { caixaFarmaerpDesde } from '../farmaerp/caixa';
+import { caixaFarmaerpDesde, pedidosDescemDesde } from '../farmaerp/caixa';
 import { EmpresaAtual, PermitidoNoApp, RequerPermissao, UsuarioAtual } from '../auth/decorators';
 import type { UsuarioRequisicao } from '../auth/usuario-requisicao';
 import { AuditoriaService } from '../auditoria/auditoria.service';
@@ -126,6 +128,7 @@ const SELECAO = {
   clienteFarmaerp: true,
   historico: true,
   aceitoPorId: true,
+  aceitoEm: true,
   aceitoPor: { select: { nome: true, codigoErp: true } },
   vendedor: { select: { nome: true } },
 } satisfies Prisma.PedidoSelect;
@@ -180,7 +183,7 @@ export class PainelPedidosService {
       where,
       orderBy: { criadoEm: 'desc' },
       take: LIMITE_LISTA,
-      select: { id: true, numero: true, situacao: true, criadoEm: true, clienteNome: true, modalidade: true, agendamento: true, totalCentavos: true, itens: true, propostaEm: true, erpResultado: true, vendedor: { select: { nome: true } } },
+      select: { id: true, numero: true, situacao: true, criadoEm: true, clienteNome: true, modalidade: true, agendamento: true, totalCentavos: true, itens: true, propostaEm: true, erpResultado: true, aceitoEm: true, vendedor: { select: { nome: true } } },
     });
     return lista.map((p) => ({
       id: p.id,
@@ -248,6 +251,7 @@ export class PainelPedidosService {
       aceitoPorNome: p.aceitoPor?.nome ?? null,
       vendedorNome: p.vendedor?.nome ?? null,
       noCaixa: pedidoNoCaixaFarmaerp(await caixaFarmaerpDesde(this.prisma, empresaId), p),
+      enviadoAoFarmaerp: pedidoDesceuFarmaerp(await pedidosDescemDesde(this.prisma, empresaId), p),
       aguardandoCliente: !!proposta,
       proposta: proposta ? { ...proposta, versao: p.propostaEm!.toISOString(), diferencas: diferencasDaPropostaPedido(estado, proposta), totais: totaisDaProposta(estado, proposta) } : null,
       respostaProposta: (p.respostaProposta as { aceita: boolean; em: string } | null) ?? null,
@@ -297,6 +301,7 @@ export class PainelPedidosService {
     const p = await this.ler(empresaId, id);
     await this.exigirForaDoCaixa(empresaId, p);
     if (situacaoFinal(p.situacao as SituacaoPedido)) throw new BadRequestException('Este pedido já terminou.');
+    if (pedidoDesceuFarmaerp(await pedidosDescemDesde(this.prisma, empresaId), p)) throw new BadRequestException(MENSAGEM_ALTERACAO_DEPOIS_DE_DESCER);
     const proposta: PropostaPedido = {
       itens: (Array.isArray(dto.itens) ? dto.itens : []).map((i) => ({ codigo: String(i?.codigo ?? ''), quantidade: Number(i?.quantidade) })),
       modalidade: dto.modalidade,

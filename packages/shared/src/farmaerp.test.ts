@@ -12,6 +12,7 @@ import {
   esperaDoWebhookFarmaerp,
   observacaoDaEntrega,
   pedidoParaFarmaerp,
+  pedidoLiberadoFarmaerp,
   pedidoPendenteFarmaerp,
   problemaNaConfigFarmaerp,
   problemaNaEntregaFarmaerp,
@@ -94,16 +95,31 @@ describe('status para o webhook', () => {
 });
 
 describe('pedidos para o FarmaERP', () => {
-  it('pendente: novo sem confirmação; cancelado com orçamento criado ou sem resposta', () => {
-    expect(pedidoPendenteFarmaerp(false, { status: null, resultado: null })).toBe('new');
-    expect(pedidoPendenteFarmaerp(false, { status: 'new', resultado: 'created' })).toBeNull();
-    expect(pedidoPendenteFarmaerp(true, { status: null, resultado: null })).toBe('cancelled');
-    expect(pedidoPendenteFarmaerp(true, { status: 'new', resultado: 'created' })).toBe('cancelled');
-    expect(pedidoPendenteFarmaerp(true, { status: 'new', resultado: 'rejected' })).toBeNull();
-    expect(pedidoPendenteFarmaerp(true, { status: 'new', resultado: 'already_sold' })).toBeNull();
-    expect(pedidoPendenteFarmaerp(true, { status: 'cancelled', resultado: 'cancelled' })).toBeNull();
+  it('pendente: aceito sem confirmação; cancelado que desceu com orçamento criado ou sem resposta', () => {
+    const novo = { cancelado: false, liberado: true, desceu: true };
+    const cancelado = { cancelado: true, liberado: false, desceu: true };
+    expect(pedidoPendenteFarmaerp(novo, { status: null, resultado: null })).toBe('new');
+    expect(pedidoPendenteFarmaerp(novo, { status: 'new', resultado: 'created' })).toBeNull();
+    // Recebido ou com alteração esperando o cliente: ainda não desce.
+    expect(pedidoPendenteFarmaerp({ ...novo, liberado: false, desceu: false }, { status: null, resultado: null })).toBeNull();
+    expect(pedidoPendenteFarmaerp(cancelado, { status: null, resultado: null })).toBe('cancelled');
+    // Cancelado antes de aceitar: nunca desceu, nada vai.
+    expect(pedidoPendenteFarmaerp({ ...cancelado, desceu: false }, { status: null, resultado: null })).toBeNull();
+    expect(pedidoPendenteFarmaerp(cancelado, { status: 'new', resultado: 'created' })).toBe('cancelled');
+    expect(pedidoPendenteFarmaerp(cancelado, { status: 'new', resultado: 'rejected' })).toBeNull();
+    expect(pedidoPendenteFarmaerp(cancelado, { status: 'new', resultado: 'already_sold' })).toBeNull();
+    expect(pedidoPendenteFarmaerp(cancelado, { status: 'cancelled', resultado: 'cancelled' })).toBeNull();
     // O ack "created" chega depois de o pedido ser cancelado: volta como cancelado.
-    expect(pedidoPendenteFarmaerp(true, { status: statusDoAck('created'), resultado: 'created' })).toBe('cancelled');
+    expect(pedidoPendenteFarmaerp(cancelado, { status: statusDoAck('created'), resultado: 'created' })).toBe('cancelled');
+  });
+
+  it('libera o pedido aceito sem alteração esperando o cliente', () => {
+    expect(pedidoLiberadoFarmaerp({ situacao: 'NOVO', propostaEm: null })).toBe(false);
+    expect(pedidoLiberadoFarmaerp({ situacao: 'EM_SEPARACAO', propostaEm: null })).toBe(true);
+    expect(pedidoLiberadoFarmaerp({ situacao: 'EM_SEPARACAO', propostaEm: new Date() })).toBe(false);
+    expect(pedidoLiberadoFarmaerp({ situacao: 'PRONTO', propostaEm: null })).toBe(true);
+    expect(pedidoLiberadoFarmaerp({ situacao: 'CONCLUIDO', propostaEm: null })).toBe(true);
+    expect(pedidoLiberadoFarmaerp({ situacao: 'CANCELADO', propostaEm: null })).toBe(false);
   });
 
   it('monta o pedido no formato do contrato', () => {
@@ -318,10 +334,15 @@ describe('andamento do pedido pelo caixa', () => {
   const agora = new Date('2026-11-30T15:00:00Z');
   it('confere quem é do caixa', () => {
     const desde = new Date('2026-11-30T10:00:00Z');
-    expect(pedidoNoCaixaFarmaerp(null, { criadoEm: agora, erpResultado: null })).toBe(false);
-    expect(pedidoNoCaixaFarmaerp(desde, { criadoEm: agora, erpResultado: 'created' })).toBe(true);
-    expect(pedidoNoCaixaFarmaerp(desde, { criadoEm: new Date('2026-11-30T09:00:00Z'), erpResultado: null })).toBe(false);
-    expect(pedidoNoCaixaFarmaerp(desde, { criadoEm: agora, erpResultado: 'rejected' })).toBe(false);
+    const aceitoEm = agora;
+    expect(pedidoNoCaixaFarmaerp(null, { criadoEm: agora, erpResultado: null, aceitoEm })).toBe(false);
+    expect(pedidoNoCaixaFarmaerp(desde, { criadoEm: agora, erpResultado: 'created', aceitoEm })).toBe(true);
+    // Desceu pela regra antiga (antes de aceitar): segue no caixa.
+    expect(pedidoNoCaixaFarmaerp(desde, { criadoEm: agora, erpResultado: 'created', aceitoEm: null })).toBe(true);
+    // Ainda não aceito no Flow: não desceu, a loja trata.
+    expect(pedidoNoCaixaFarmaerp(desde, { criadoEm: agora, erpResultado: null, aceitoEm: null })).toBe(false);
+    expect(pedidoNoCaixaFarmaerp(desde, { criadoEm: new Date('2026-11-30T09:00:00Z'), erpResultado: null, aceitoEm })).toBe(false);
+    expect(pedidoNoCaixaFarmaerp(desde, { criadoEm: agora, erpResultado: 'rejected', aceitoEm })).toBe(false);
   });
   it('pula etapas para a frente e ignora o atrasado', () => {
     expect(situacaoMudaPeloCaixa('NOVO', 'CONCLUIDO')).toBe(true);

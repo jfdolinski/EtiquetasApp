@@ -347,13 +347,27 @@ export interface AckPedido {
 }
 
 /**
- * Pendente para o FarmaERP: novo nunca confirmado; ou cancelado no Flow sem confirmação do
- * cancelamento, quando o FarmaERP chegou a criar o orçamento (ou nunca respondeu).
+ * O pedido pode descer para o FarmaERP: a loja aceitou no Flow (em separação ou adiante) e nenhuma
+ * alteração espera o cliente. Pedido recebido fica no Flow até alguém aceitar; com alteração em aberto,
+ * até o cliente responder.
  */
-export function pedidoPendenteFarmaerp(cancelado: boolean, ack: AckPedido): 'new' | 'cancelled' | null {
-  if (!cancelado) return ack.status === null ? 'new' : null;
+export function pedidoLiberadoFarmaerp(p: { situacao: string; propostaEm: Date | string | null }): boolean {
+  return (SITUACOES_LIBERADAS_FARMAERP as readonly string[]).includes(p.situacao) && !p.propostaEm;
+}
+
+/** Situações em que o pedido pode descer (filtro no banco antes de `pedidoLiberadoFarmaerp`). */
+export const SITUACOES_LIBERADAS_FARMAERP = ['EM_SEPARACAO', 'PRONTO', 'CONCLUIDO'] as const;
+
+/**
+ * Pendente para o FarmaERP: liberado (`pedidoLiberadoFarmaerp`) e nunca confirmado; ou cancelado no
+ * Flow sem confirmação do cancelamento, quando pode ter descido (`desceu`: foi aceito ou já foi
+ * avisado) e o FarmaERP chegou a criar o orçamento (ou nunca respondeu). Cancelado antes de aceitar
+ * nunca desceu: nada vai.
+ */
+export function pedidoPendenteFarmaerp(p: { cancelado: boolean; liberado: boolean; desceu: boolean }, ack: AckPedido): 'new' | 'cancelled' | null {
+  if (!p.cancelado) return ack.status === null && p.liberado ? 'new' : null;
   if (ack.status === 'cancelled') return null;
-  if (ack.status === null) return 'cancelled';
+  if (ack.status === null) return p.desceu ? 'cancelled' : null;
   return ack.resultado === 'created' ? 'cancelled' : null;
 }
 
@@ -769,15 +783,26 @@ export function problemaNaTaxaFarmaerp(c: unknown): string | null {
 
 /**
  * Pedido tratado no caixa do FarmaERP: criado depois de a filial mandar o primeiro andamento
- * (`desde` = primeira chamada válida de `POST /orders/{id}/status`, sempre depois da primeira busca).
+ * (`desde` = primeira chamada válida de `POST /orders/{id}/status`, sempre depois da primeira busca)
+ * e já aceito no Flow, que é quando ele desce. Antes de aceitar, a loja recebe, altera e aceita no Flow.
  * Recusado pelo FarmaERP não tem orçamento no caixa: segue com a loja.
  */
-export function pedidoNoCaixaFarmaerp(desde: Date | string | null, p: { criadoEm: Date | string; erpResultado: string | null }): boolean {
-  if (!desde) return false;
-  return new Date(p.criadoEm).getTime() >= new Date(desde).getTime() && p.erpResultado !== 'rejected';
+export function pedidoNoCaixaFarmaerp(desde: Date | string | null, p: { criadoEm: Date | string; erpResultado: string | null; aceitoEm: Date | string | null }): boolean {
+  return pedidoDesceuFarmaerp(desde, p);
 }
 
-export const MENSAGEM_PEDIDO_NO_CAIXA = 'Este pedido é tratado no caixa do FarmaERP: aceite, troca e cancelamento são feitos lá, e o cliente acompanha o andamento pelo link.';
+/**
+ * Criado depois de `desde` e aceito no Flow (ou já confirmado pelo FarmaERP, como os que desciam antes
+ * de aceitar), sem recusa. Com `desde` = primeira busca, diz que a loja não propõe mais alteração.
+ */
+export function pedidoDesceuFarmaerp(desde: Date | string | null, p: { criadoEm: Date | string; erpResultado: string | null; aceitoEm: Date | string | null }): boolean {
+  if (!desde || (!p.aceitoEm && !p.erpResultado) || p.erpResultado === 'rejected') return false;
+  return new Date(p.criadoEm).getTime() >= new Date(desde).getTime();
+}
+
+export const MENSAGEM_ALTERACAO_DEPOIS_DE_DESCER = 'Este pedido já foi aceito e enviado ao FarmaERP: a alteração é feita lá.';
+
+export const MENSAGEM_PEDIDO_NO_CAIXA = 'Este pedido já foi aceito e desceu para o caixa do FarmaERP: daqui em diante, troca e cancelamento são feitos lá, e o cliente acompanha o andamento pelo link.';
 export const MENSAGEM_ENTREGA_NO_CAIXA = 'Este pedido é tratado no caixa do FarmaERP: a entrega sai de lá e aparece em Pedidos do ERP.';
 export const AUTOR_CAIXA_FARMAERP = 'Caixa do FarmaERP';
 
