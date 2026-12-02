@@ -35,6 +35,9 @@ import {
   statusDoAck,
   STATUS_FINAIS_FARMAERP,
   statusParaFarmaerp,
+  problemaAtualFarmaerp,
+  problemaNoEnderecoCorrigidoFarmaerp,
+  problemaParaFarmaerp,
   estadoDoAviso,
   romaneioParaFarmaerp,
   formatarCnpj,
@@ -430,7 +433,12 @@ export class FarmaerpService implements OnApplicationBootstrap, OnModuleDestroy 
           await this.prisma.pedidoErpEntrega.updateMany({ where: { id: l.id, situacao: 'PENDENTE' }, data: { mensagem: null } });
           await this.pedidosErp.chamarLinha(l.empresaId, l.id, l.codigo, null);
         } else {
-          await this.prisma.pedidoErpEntrega.updateMany({ where: { id: l.id, situacao: 'PENDENTE' }, data: { mensagem: ponto ? 'Esperando a empresa chamar o entregador.' : 'Endereço não achado no mapa: chame à mão e marque o ponto.' } });
+          await this.prisma.pedidoErpEntrega.updateMany({
+            where: { id: l.id, situacao: 'PENDENTE' },
+            data: ponto
+              ? { mensagem: 'Esperando a empresa chamar o entregador.', problema: null, problemaDetalhe: null }
+              : { mensagem: 'Endereço não achado no mapa: o FarmaERP foi avisado para corrigir. Ou chame à mão e marque o ponto.', problema: 'ADDRESS_NOT_FOUND', problemaDetalhe: null },
+          });
         }
       } catch (e) {
         this.log.warn(`Entrega ${l.codigo} do FarmaERP: ${(e as Error).message}`);
@@ -450,6 +458,7 @@ export class FarmaerpService implements OnApplicationBootstrap, OnModuleDestroy 
         take: 300,
       });
       for (const l of entregas) {
+        n += await this.avisarProblema(loja.id, l, agora);
         const estado = await this.estado(l);
         const status = statusParaFarmaerp(estado);
         if (!status) continue;
@@ -479,6 +488,65 @@ export class FarmaerpService implements OnApplicationBootstrap, OnModuleDestroy 
       }
     }
     return n;
+  }
+
+  /**
+   * `delivery.problem`: a entrega parou antes da chamada (endereço não achado, loja sem ponto de partida,
+   * chamada recusada), com quem corrige e como; e `problem: null` quando voltou a andar. Cada problema vai uma
+   * vez; o mesmo problema de novo (endereço corrigido que o mapa também não achou) vai de novo.
+   */
+  private async avisarProblema(integracaoId: string, l: { id: string; externoId: string | null; codigo: string; problema: string | null; problemaDetalhe: string | null; problemaAvisado: string | null; chamadaId: string | null; canceladoEm: Date | null; preparadoEm: Date | null; situacao: string }, agora: Date): Promise<number> {
+    // Ainda procurando no mapa (entrega nova ou endereço corrigido): espera o resultado.
+    if (!l.preparadoEm && !l.canceladoEm) return 0;
+    const atual = problemaAtualFarmaerp(l);
+    let novo: string;
+    if (atual) {
+      if (l.problemaAvisado === atual) return 0;
+      novo = atual;
+    } else {
+      // Cancelada: o delivery.status cancelled já diz tudo.
+      if (!l.problemaAvisado || l.problemaAvisado === '-' || l.canceladoEm) return 0;
+      novo = '-';
+    }
+    return this.prisma.$transaction(async (tx) => {
+      const { count } = await tx.pedidoErpEntrega.updateMany({ where: { id: l.id, problemaAvisado: l.problemaAvisado }, data: { problemaAvisado: novo } });
+      if (!count) return 0;
+      const corpo = { event: 'delivery.problem', delivery_id: l.externoId, flow_id: l.codigo, problem: atual ? problemaParaFarmaerp(atual, l.problemaDetalhe) : null, at: agora.toISOString() };
+      await tx.envioFarmaerp.updateMany({ where: { integracaoId, evento: 'delivery.problem', enviadoEm: null, falhouEm: null, corpo: { contains: `"delivery_id":"${l.externoId}"` } }, data: { falhouEm: agora, ultimoErro: 'Trocado por um aviso mais novo.' } });
+      await tx.envioFarmaerp.create({ data: { integracaoId, evento: 'delivery.problem', corpo: JSON.stringify(corpo), proximaEm: agora } });
+      return 1;
+    });
+  }
+
+  /**
+   * O FarmaERP manda o endereço corrigido (depois do aviso ADDRESS_NOT_FOUND, ou antes da chamada): o Flow
+   * procura de novo no mapa e, achando, segue como uma entrega nova. Depois da chamada, 409.
+   */
+  async corrigirEndereco(loja: LojaFarmaerp, id: string, corpo: unknown): Promise<{ id: string }> {
+    const problema = problemaNoEnderecoCorrigidoFarmaerp(corpo);
+    if (problema) throw erroErp(422, problema);
+    const l = await this.prisma.pedidoErpEntrega.findFirst({ where: { empresaId: loja.empresaId, codigo: id, origem: 'FARMAERP' } });
+    if (!l) throw erroErp(404, 'NOT_FOUND');
+    if (l.canceladoEm || l.situacao === 'IGNORADO') throw erroErp(409, 'CANCELLED');
+    if (l.chamadaId || l.situacao !== 'PENDENTE') throw erroErp(409, 'ALREADY_ASSIGNED');
+    const endereco = ((corpo as { address: string }).address).trim();
+    const d = l.dados as unknown as PedidoErp;
+    const { count } = await this.prisma.pedidoErpEntrega.updateMany({
+      where: { id: l.id, atualizadoEm: l.atualizadoEm, situacao: 'PENDENTE', chamadaId: null },
+      // Sem `ponto` e sem `preparado_em`: o relógio procura no mapa de novo e chama, como na entrega nova.
+      data: {
+        dados: { ...d, endereco, ponto: null } as never,
+        preparadoEm: null,
+        problema: null,
+        problemaDetalhe: null,
+        // "X*": o último aviso foi X, mas o resultado da correção ainda não foi dito; o mesmo problema vai de novo.
+        ...(l.problemaAvisado && l.problemaAvisado !== '-' && !l.problemaAvisado.endsWith('*') ? { problemaAvisado: `${l.problemaAvisado}*` } : {}),
+        mensagem: 'Endereço corrigido pelo FarmaERP: procurando no mapa…',
+      },
+    });
+    if (!count) throw erroErp(409, 'CONFLICT');
+    await this.auditoria.registrar({ empresaId: loja.empresaId, usuarioId: null, acao: 'farmaerp.entrega.endereco', entidade: 'PedidoErpEntrega', entidadeId: l.id, detalhes: { codigo: l.codigo } });
+    return { id: l.codigo };
   }
 
   async enviarPendentes(agora = new Date()): Promise<number> {

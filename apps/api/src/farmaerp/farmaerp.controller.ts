@@ -137,6 +137,12 @@ export class ErpV1Controller {
     return this.servico.cancelarEntrega(loja, id);
   }
 
+  @Post('deliveries/:id/address')
+  @HttpCode(200)
+  corrigirEndereco(@LojaAtual() loja: LojaFarmaerp, @Param('id') id: string, @Body() corpo: unknown): Promise<{ id: string }> {
+    return this.servico.corrigirEndereco(loja, id, corpo);
+  }
+
   @Post('deliveries/:id/status')
   @HttpCode(200)
   andamento(@LojaAtual() loja: LojaFarmaerp, @Param('id') id: string, @Body() corpo: unknown): Promise<Record<string, never>> {

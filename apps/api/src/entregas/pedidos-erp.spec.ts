@@ -70,14 +70,14 @@ describe('pedidos do ERP', () => {
     await s.ler('emp');
     expect(mapas.geocodificar).toHaveBeenCalledWith('Rua B, 2, Santos');
     expect(chamadas.criar).not.toHaveBeenCalled();
-    expect(prisma.pedidoErpEntrega.updateMany).toHaveBeenCalledWith({ where: { id: 'id-11', situacao: 'PENDENTE' }, data: { mensagem: expect.stringMatching(/não achado no mapa/) } });
+    expect(prisma.pedidoErpEntrega.updateMany).toHaveBeenCalledWith({ where: { id: 'id-11', situacao: 'PENDENTE' }, data: { mensagem: expect.stringMatching(/não achado no mapa/), problema: 'ADDRESS_NOT_FOUND', problemaDetalhe: null } });
   });
 
   it('sem ponto de partida da empresa, não chama e explica', async () => {
     const { s, chamadas, prisma } = montar({ base: null, existentes: ['11'] });
     await s.ler('emp');
     expect(chamadas.criar).not.toHaveBeenCalled();
-    expect(prisma.pedidoErpEntrega.updateMany).toHaveBeenCalledWith({ where: { id: 'id-10', situacao: 'PENDENTE' }, data: { mensagem: expect.stringMatching(/ponto de partida/) } });
+    expect(prisma.pedidoErpEntrega.updateMany).toHaveBeenCalledWith({ where: { id: 'id-10', situacao: 'PENDENTE' }, data: { mensagem: expect.stringMatching(/ponto de partida/), problema: 'STORE_ORIGIN_MISSING', problemaDetalhe: null } });
   });
 
   it('com a chamada automática desligada, só grava e espera a empresa', async () => {

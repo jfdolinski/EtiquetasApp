@@ -1853,6 +1853,11 @@ model PedidoErpEntrega {
   canceladoEm   DateTime? @map("cancelado_em")
   /// FarmaERP: último status mandado pelo webhook (delivery.status).
   webhookEstado String?   @map("webhook_estado")
+  /// FarmaERP: por que a entrega parou antes da chamada (PROBLEMAS_ENTREGA_FARMAERP) e o motivo do Flow.
+  problema        String?
+  problemaDetalhe String?   @map("problema_detalhe")
+  /// FarmaERP: último problema avisado (delivery.problem); "-" = avisado que acabou; "X*" = corrigido depois do aviso X.
+  problemaAvisado String?   @map("problema_avisado")
   /// FarmaERP (versão 2, POST .../status): a nota da venda foi autorizada; a entrega pode sair.
   notaAutorizadaEm DateTime? @map("nota_autorizada_em")
   /// FarmaERP (versão 2): o caixa recebeu o retorno do entregador e baixou a entrega.

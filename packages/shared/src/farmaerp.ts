@@ -274,6 +274,60 @@ export function statusParaFarmaerp(e: EstadoEntregaFarmaerp): StatusEntregaFarma
 
 export const STATUS_FINAIS_FARMAERP: StatusEntregaFarmaerp[] = ['delivered', 'failed', 'cancelled'];
 
+// Problema da entrega (aviso delivery.problem) --------------------------------------------------
+
+/**
+ * Por que a entrega parou antes de virar chamada. `farmaerp` = o FarmaERP corrige (manda o endereço de
+ * novo por POST /deliveries/{id}/address); `flow` = a loja corrige no Flow.
+ */
+export const PROBLEMAS_ENTREGA_FARMAERP = {
+  ADDRESS_NOT_FOUND: {
+    corrige: 'farmaerp',
+    mensagem: 'O endereço do cliente não foi encontrado no mapa.',
+    correcao: 'Confira no cadastro do cliente a rua, o número (ou S/N), o bairro, a cidade, a UF e o CEP, e mande o endereço corrigido. Formato que o mapa encontra: "Rua Exemplo, 123, Bairro, Cidade, UF, 00000-000". Deixe o complemento fora da linha.',
+  },
+  STORE_ORIGIN_MISSING: {
+    corrige: 'flow',
+    mensagem: 'A loja ainda não marcou no Flow o ponto de onde saem as entregas.',
+    correcao: 'A loja precisa marcar o ponto de partida em Entregas › Configuração, no Flow, e chamar o entregador pela tela Pedidos do ERP.',
+  },
+  CALL_FAILED: {
+    corrige: 'flow',
+    mensagem: 'O Flow não conseguiu abrir a chamada do entregador.',
+    correcao: 'A loja precisa conferir a entrega na tela Pedidos do ERP, no Flow, e chamar o entregador à mão.',
+  },
+} as const;
+export type ProblemaEntregaFarmaerp = keyof typeof PROBLEMAS_ENTREGA_FARMAERP;
+export const ehProblemaEntregaFarmaerp = (v: unknown): v is ProblemaEntregaFarmaerp => typeof v === 'string' && v in PROBLEMAS_ENTREGA_FARMAERP;
+
+export interface ProblemaParaFarmaerp {
+  code: ProblemaEntregaFarmaerp;
+  fixed_in: 'farmaerp' | 'flow';
+  message: string;
+  fix: string;
+  /** Detalhe do Flow (só em CALL_FAILED): o motivo que a chamada deu. */
+  detail?: string;
+}
+
+/** O problema que vale agora: só enquanto a entrega espera (sem chamada e sem cancelamento). */
+export function problemaAtualFarmaerp(l: { problema: string | null; chamadaId: string | null; canceladoEm: unknown; situacao: string }): ProblemaEntregaFarmaerp | null {
+  if (l.chamadaId || l.canceladoEm || l.situacao !== 'PENDENTE') return null;
+  return ehProblemaEntregaFarmaerp(l.problema) ? l.problema : null;
+}
+
+export function problemaParaFarmaerp(code: ProblemaEntregaFarmaerp, detalhe?: string | null): ProblemaParaFarmaerp {
+  const p = PROBLEMAS_ENTREGA_FARMAERP[code];
+  const d = (detalhe ?? '').trim().slice(0, 300);
+  return { code, fixed_in: p.corrige, message: p.mensagem, fix: p.correcao, ...(code === 'CALL_FAILED' && d ? { detail: d } : {}) };
+}
+
+/** Corpo de POST /deliveries/{id}/address: o mesmo limite do `address` da criação. */
+export function problemaNoEnderecoCorrigidoFarmaerp(corpo: unknown): string | null {
+  if (!corpo || typeof corpo !== 'object') return 'INVALID_BODY';
+  const endereco = textoOuVazio((corpo as { address?: unknown }).address);
+  return endereco.length < 5 || endereco.length > 300 ? 'INVALID_ADDRESS' : null;
+}
+
 // Pedidos (Flow → FarmaERP) ------------------------------------------------------------------
 
 export const RESULTADOS_ACK = ['created', 'cancelled', 'already_sold', 'rejected'] as const;

@@ -107,6 +107,7 @@ status, empresa e horário. O bloco do FarmaERP na tela mostra as últimas.
 | `POST /deliveries/{id do Flow}/cancel` | `200`, inclusive para entrega que já estava cancelada. Entrega já feita: `409 ALREADY_DELIVERED`. |
 | `GET /orders?status=pending` | `{ "orders": [...] }`: até 100 pedidos, dos mais antigos para os mais novos. |
 | `POST /orders/{id}/ack` | Corpo `{ "quote_code": "F000123", "result": "created" }`. Responde `200 {}`; o ack repetido também. |
+| `POST /deliveries/{id do Flow}/address` | Corpo `{ "address": "..." }` (5 a 300 caracteres). Troca o endereço de uma entrega que ainda espera a chamada (depois do aviso `delivery.problem` `ADDRESS_NOT_FOUND`) e o Flow procura no mapa de novo. Responde `200 { "id": "FE-12" }`. Com chamada: `409 ALREADY_ASSIGNED`; cancelada ou ignorada: `409 CANCELLED`. |
 | `POST /deliveries/{id do Flow}/status` | Versão 2. Corpo `{ "status": "accepted" \| "finished", "at": "ISO" }`. Responde `200 {}`, também repetido. Entrega desconhecida: `404 NOT_FOUND`. |
 | `POST /delivery-fee` | Versão 2. Corpo `{ "total", "payment_type", "mode", "address", "scheduled_for" }`. Responde `200 { "fee": "7.50" }`, ou `422 FEE_UNAVAILABLE` quando não dá para calcular (o caixa digita). |
 
@@ -119,6 +120,7 @@ por filial: a FE-1 de uma filial não tem nada a ver com a FE-1 de outra.
 - O endereço é procurado no mapa em segundo plano, fora da requisição, que tem 15 segundos.
 - Se o mapa acha o endereço e a chamada automática está ligada, a chamada abre sozinha.
 - Se o mapa não acha, a venda espera a empresa marcar o ponto. Ela não é recusada, porque já foi paga no balcão.
+- O FarmaERP é avisado pelo webhook (`delivery.problem`, abaixo) e pode mandar o endereço corrigido por `POST /deliveries/{id}/address`. O que vier primeiro vale: a empresa marcar o ponto ou o endereço corrigido que o mapa ache.
 - Daí em diante segue o caminho de qualquer pedido do ERP: Juntar pedidos, Roteirizar, entregador e rastro.
 
 **O que cada um vê.**
@@ -326,6 +328,25 @@ Os dois são calculados na hora de cada tentativa, sobre o corpo exato que vai n
   **Romaneio (versão 2):** cada aviso leva `route`, com `code` = a chamada (`C-12`) e `driver` = o nome do entregador, quando há. A mesma situação vai de novo quando a chamada ou o entregador mudam (`webhook_estado` guarda `situação|chamada|entregador`). Sem chamada (cancelada), o aviso vai sem `route`.
 
   Se o entregador desiste, ou a empresa cancela a chamada e a venda volta a esperar outro entregador, a situação não volta atrás. Cada status vai uma vez para a mesma chamada e o mesmo entregador. Uma situação que passa mais rápido que o relógio (5 s) pode não ser avisada: o FarmaERP recebe a seguinte, por exemplo `delivered` sem o `out_for_delivery` antes. Status novo aposenta o anterior que ainda não tinha saído, para não chegar fora de ordem.
+
+- **`delivery.problem`:** a entrega parou antes de virar chamada. Vai uma vez para cada problema e outra, com
+  `problem: null`, quando ela volta a andar (a chamada abriu). Entrega cancelada não recebe o `null`: o
+  `cancelled` já diz tudo.
+
+  ```json
+  { "event": "delivery.problem", "delivery_id": "<id do FarmaERP>", "flow_id": "FE-12", "at": "ISO",
+    "problem": { "code": "ADDRESS_NOT_FOUND", "fixed_in": "farmaerp", "message": "...", "fix": "..." } }
+  ```
+
+  | `code` | `fixed_in` | O que fazer |
+  | --- | --- | --- |
+  | `ADDRESS_NOT_FOUND` | `farmaerp` | Corrigir o endereço no cadastro do cliente e mandar por `POST /deliveries/{flow_id}/address`. Endereço corrigido que o mapa também não acha gera o aviso de novo. |
+  | `STORE_ORIGIN_MISSING` | `flow` | A loja marca o ponto de partida em Entregas › Configuração e chama pela tela Pedidos do ERP. |
+  | `CALL_FAILED` | `flow` | A loja confere na tela Pedidos do ERP; `detail` traz o motivo dado pelo Flow. |
+
+  `message` e `fix` vêm em português, prontos para mostrar ao operador. Código novo pode aparecer: trate
+  o desconhecido pelo `fixed_in`. Gravado em `pedidos_erp_entrega.problema` (o que vale) e
+  `problema_avisado` (o último avisado; `-` = avisado que acabou; `X*` = endereço corrigido depois do aviso X, ainda sem resultado).
 
 - **`order.created`:** um aviso para cada pedido novo da filial. O FarmaERP busca o pedido pela rota de pedidos.
 

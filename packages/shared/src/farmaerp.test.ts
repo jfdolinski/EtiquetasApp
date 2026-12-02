@@ -1,5 +1,8 @@
 import { describe, expect, it } from 'vitest';
 import {
+  problemaAtualFarmaerp,
+  problemaNoEnderecoCorrigidoFarmaerp,
+  problemaParaFarmaerp,
   clienteDaRespostaFarmaerp,
   cpfDoCliente,
   centavosDoDecimal,
@@ -433,5 +436,28 @@ describe('cliente do pedido no FarmaERP', () => {
     expect(novo.customer).not.toHaveProperty('address');
     expect(pedidoParaFarmaerp({ ...base, endereco: null }, 'new').customer).toMatchObject({ code: null, found: null });
     expect(pedidoParaFarmaerp({ ...base, endereco: null, clienteFarmaerp: { busca: 'FALHOU', codigo: null, em: 'x' } }, 'new').customer.found).toBeNull();
+  });
+});
+
+describe('problema da entrega para o FarmaERP', () => {
+  const linha = { problema: 'ADDRESS_NOT_FOUND', chamadaId: null, canceladoEm: null, situacao: 'PENDENTE' };
+  it('vale só enquanto a entrega espera', () => {
+    expect(problemaAtualFarmaerp(linha)).toBe('ADDRESS_NOT_FOUND');
+    expect(problemaAtualFarmaerp({ ...linha, chamadaId: 'c' })).toBeNull();
+    expect(problemaAtualFarmaerp({ ...linha, canceladoEm: new Date() })).toBeNull();
+    expect(problemaAtualFarmaerp({ ...linha, situacao: 'IGNORADO' })).toBeNull();
+    expect(problemaAtualFarmaerp({ ...linha, problema: 'OUTRO' })).toBeNull();
+  });
+  it('diz quem corrige e como', () => {
+    expect(problemaParaFarmaerp('ADDRESS_NOT_FOUND')).toMatchObject({ code: 'ADDRESS_NOT_FOUND', fixed_in: 'farmaerp' });
+    expect(problemaParaFarmaerp('ADDRESS_NOT_FOUND', 'x')).not.toHaveProperty('detail');
+    expect(problemaParaFarmaerp('STORE_ORIGIN_MISSING').fixed_in).toBe('flow');
+    expect(problemaParaFarmaerp('CALL_FAILED', 'Agendamento inválido.')).toMatchObject({ fixed_in: 'flow', detail: 'Agendamento inválido.' });
+  });
+  it('confere o endereço corrigido', () => {
+    expect(problemaNoEnderecoCorrigidoFarmaerp(null)).toBe('INVALID_BODY');
+    expect(problemaNoEnderecoCorrigidoFarmaerp({ address: 'Rua' })).toBe('INVALID_ADDRESS');
+    expect(problemaNoEnderecoCorrigidoFarmaerp({ address: 'x'.repeat(301) })).toBe('INVALID_ADDRESS');
+    expect(problemaNoEnderecoCorrigidoFarmaerp({ address: 'Rua A, 10, Centro, Curitiba, PR' })).toBeNull();
   });
 });

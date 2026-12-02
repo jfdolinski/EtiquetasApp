@@ -447,14 +447,14 @@ export class ChamadasService implements OnApplicationBootstrap, OnModuleDestroy 
       });
       // Pedido do ERP: reivindica sobre a versão lida, então dois cliques (ou o relógio e um clique) não abrem duas chamadas.
       if (erp) {
-        const { count } = await tx.pedidoErpEntrega.updateMany({ where: { id: erp.id, empresaId, atualizadoEm: erp.atualizadoEm }, data: { situacao: 'CHAMADA', chamadaId: criada.id, mensagem: null } });
+        const { count } = await tx.pedidoErpEntrega.updateMany({ where: { id: erp.id, empresaId, atualizadoEm: erp.atualizadoEm }, data: { situacao: 'CHAMADA', chamadaId: criada.id, mensagem: null, problema: null, problemaDetalhe: null } });
         if (!count) throw new ConflictException('Este pedido do ERP já foi chamado.');
       }
       for (const [i, p] of (dto.paradasExtras ?? []).entries()) {
         const r = novoRastreio();
         const erpDaParada = p.pedidoErpId ? erpsExtras.get(p.pedidoErpId)! : null;
         if (erpDaParada) {
-          const { count } = await tx.pedidoErpEntrega.updateMany({ where: { id: erpDaParada.id, empresaId, atualizadoEm: erpDaParada.atualizadoEm }, data: { situacao: 'CHAMADA', chamadaId: criada.id, mensagem: null } });
+          const { count } = await tx.pedidoErpEntrega.updateMany({ where: { id: erpDaParada.id, empresaId, atualizadoEm: erpDaParada.atualizadoEm }, data: { situacao: 'CHAMADA', chamadaId: criada.id, mensagem: null, problema: null, problemaDetalhe: null } });
           if (!count) throw new ConflictException(`O pedido ${erpDaParada.codigo} do ERP já foi chamado.`);
         }
         await tx.paradaExtraChamada.create({ data: { chamadaId: criada.id, ordem: i + 1, parada: limpa(p) as never, codigoConfirmacao: novoCodigo(), rastreioHash: r.rastreioHash, rastreioCifrado: r.rastreioCifrado, pedidoId: p.pedidoId ?? null, pedidoErp: erpDaParada?.codigo ?? null } });

@@ -23,6 +23,7 @@ import {
   type RascunhoPedidoErp,
   type SituacaoChamada,
   type SituacaoPedidoErp,
+  type ProblemaEntregaFarmaerp,
 } from '@etiquetas/shared';
 import { empresaBloqueada } from '../auth/acesso-empresa';
 import { EmpresaAtual, RequerPermissao, UsuarioAtual } from '../auth/decorators';
@@ -270,16 +271,18 @@ export class PedidosErpService implements OnApplicationBootstrap, OnModuleDestro
   async chamarLinha(empresaId: string, linhaId: string, codigo: string, autorId: string | null): Promise<void> {
     const linha = { id: linhaId };
     const p = { codigo };
-    const anotar = (mensagem: string) => this.prisma.pedidoErpEntrega.updateMany({ where: { id: linha.id, situacao: 'PENDENTE' }, data: { mensagem: mensagem.slice(0, 300) } });
+    // O problema (código do contrato do FarmaERP) também vai para a loja de lá pelo aviso delivery.problem.
+    const anotar = (mensagem: string, problema: ProblemaEntregaFarmaerp, detalhe: string | null = null) =>
+      this.prisma.pedidoErpEntrega.updateMany({ where: { id: linha.id, situacao: 'PENDENTE' }, data: { mensagem: mensagem.slice(0, 300), problema, problemaDetalhe: detalhe?.slice(0, 300) ?? null } });
     try {
       const r = await this.rascunho(empresaId, linha.id);
-      if (!r.origem || !r.destino) return void (await anotar('Marque o ponto de partida em Entregas > Configuração e chame à mão.'));
+      if (!r.origem || !r.destino) return void (await anotar('Marque o ponto de partida em Entregas > Configuração e chame à mão.', 'STORE_ORIGIN_MISSING'));
       const cliente = r.tipo === 'ENTREGA' ? r.destino : r.origem;
-      if (cliente.lat === 0 && cliente.lon === 0) return void (await anotar('Endereço não achado no mapa: chame à mão e marque o ponto.'));
+      if (cliente.lat === 0 && cliente.lon === 0) return void (await anotar('Endereço não achado no mapa: chame à mão e marque o ponto.', 'ADDRESS_NOT_FOUND'));
       await this.chamadas.criar(empresaId, { tipo: r.tipo, origem: r.origem, destino: r.destino, serieEsperada: r.serieEsperada, observacao: r.observacao, distribuir: true, pedidoErpId: r.pedidoErpId, agendadaPara: r.agendadaPara ?? null } as never, autorId);
     } catch (e) {
       this.log.warn(`Pedido ${p.codigo} do ERP: ${(e as Error).message}`);
-      await anotar(`Entregador não chamado: ${(e as Error).message}`).catch(() => undefined);
+      await anotar(`Entregador não chamado: ${(e as Error).message}`, 'CALL_FAILED', (e as Error).message).catch(() => undefined);
     }
   }
 }

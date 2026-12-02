@@ -347,6 +347,34 @@ test('FarmaERP: pedidos pendentes com ack e webhook assinado que aguenta o 404',
     expect(avisos.every((x) => /^C-\d+$/.test(x.route?.code ?? ''))).toBe(true);
     expect(avisos.some((x) => x.route?.driver?.startsWith('Wil'))).toBe(true);
     await sql(`UPDATE entregadores SET online = false WHERE id = $1`, [ent.id]);
+
+    // Endereço que o mapa não acha: o FarmaERP recebe o problema, com quem corrige e como.
+    await enderecoConhecido('Avenida Sem Numero - Bairro - Curitiba/PR', null);
+    const ruim = entrega('Avenida Sem Numero - Bairro - Curitiba/PR');
+    const idRuim = (await erp('/deliveries', { chave, metodo: 'POST', corpo: ruim })).j.id;
+    const problemas = () => recebidos.filter((r) => r.corpo.includes(ruim.id) && r.corpo.includes('"delivery.problem"')).map((r) => JSON.parse(r.corpo));
+    await expect.poll(() => problemas().length, { timeout: 40_000 }).toBe(1);
+    expect(problemas()[0]).toMatchObject({ event: 'delivery.problem', delivery_id: ruim.id, flow_id: idRuim, problem: { code: 'ADDRESS_NOT_FOUND', fixed_in: 'farmaerp' } });
+    expect(problemas()[0].problem.fix).toMatch(/número/);
+    const avisoProblema = recebidos.find((r) => r.corpo.includes(ruim.id) && r.corpo.includes('"delivery.problem"'))!;
+    const mProblema = avisoProblema.cabecalhos['x-flow-timestamp'] as string;
+    expect(avisoProblema.cabecalhos['x-flow-signature']).toBe(`sha256=${createHmac('sha256', chave).update(`${mProblema}.${avisoProblema.corpo}`).digest('hex')}`);
+
+    // Endereço corrigido que o mapa também não acha: o problema vai de novo.
+    expect(await erp(`/deliveries/${idRuim}/address`, { chave, metodo: 'POST', corpo: { address: 'x' } })).toEqual({ status: 422, j: { code: 'INVALID_ADDRESS' } });
+    expect(await erp(`/deliveries/FE-999999/address`, { chave, metodo: 'POST', corpo: { address: 'Rua Qualquer, 1' } })).toEqual({ status: 404, j: { code: 'NOT_FOUND' } });
+    await enderecoConhecido('Avenida Sem Numero, S/N, Bairro, Curitiba, PR', null);
+    expect(await erp(`/deliveries/${idRuim}/address`, { chave, metodo: 'POST', corpo: { address: 'Avenida Sem Numero, S/N, Bairro, Curitiba, PR' } })).toEqual({ status: 200, j: { id: idRuim } });
+    await expect.poll(() => problemas().length, { timeout: 40_000 }).toBe(2);
+
+    // Agora com o endereço que o mapa acha: a chamada abre sozinha e o problema acaba (problem: null).
+    await enderecoConhecido('Avenida Sem Numero, 120, Bairro, Curitiba, PR, 80000-000', D);
+    expect((await erp(`/deliveries/${idRuim}/address`, { chave, metodo: 'POST', corpo: { address: 'Avenida Sem Numero, 120, Bairro, Curitiba, PR, 80000-000' } })).status).toBe(200);
+    await expect.poll(async () => (await linhaDaEntrega(emp.id, idRuim))?.chamada_id ?? null, { timeout: 30_000 }).not.toBeNull();
+    await expect.poll(() => problemas().at(-1)?.problem, { timeout: 40_000 }).toBeNull();
+    expect(problemas()).toHaveLength(3);
+    // Com a chamada aberta, o endereço não muda mais por aqui.
+    expect(await erp(`/deliveries/${idRuim}/address`, { chave, metodo: 'POST', corpo: { address: 'Outra Rua, 5, Curitiba, PR' } })).toEqual({ status: 409, j: { code: 'ALREADY_ASSIGNED' } });
   } finally {
     await new Promise((ok) => servidor.close(ok));
   }
