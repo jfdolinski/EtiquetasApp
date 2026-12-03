@@ -1,7 +1,7 @@
 import { randomUUID } from 'node:crypto';
 import { expect, test } from '@playwright/test';
 import { pedir, sql, superToken, type EmpresaTeste } from './apoio';
-import { deslocar, empresaComBase, SE } from './apoio-entregas';
+import { deslocar, empresaComBase, enderecoConhecido, SE } from './apoio-entregas';
 
 /** Taxa por faixas de km: nas chamadas, na loja (com acréscimo por modalidade) e na venda do app. */
 
@@ -23,12 +23,6 @@ const A_27_KM = deslocar(SE, 19_300);
 const ENDERECO = { cep: '01310100', rua: 'Rua das Faixas', numero: '7', semNumero: false, complemento: '', bairro: 'Centro', cidade: 'São Paulo', uf: 'SP' };
 const ITENS = [{ codigo: '10', nome: 'Arroz Tipo 1 5kg', precoCentavos: 2490, estoque: 50 }];
 const ip = () => `10.97.${Math.floor(Math.random() * 250)}.${Math.floor(Math.random() * 250)}`;
-
-/** O cache de endereços responde no lugar do Nominatim (os testes nunca procuram na internet). */
-async function enderecoConhecido(texto: string, ponto: { lat: number; lon: number } | null) {
-  const chave = texto.normalize('NFD').replace(/[̀-ͯ]/g, '').toLowerCase().replace(/[^a-z0-9]+/g, ' ').trim();
-  await sql(`INSERT INTO cache_geocodificacao (chave, resultados, criado_em) VALUES ($1, $2, now()) ON CONFLICT (chave) DO UPDATE SET resultados = $2, criado_em = now()`, [chave, JSON.stringify(ponto ? [{ ...ponto, endereco: texto }] : [])]);
-}
 
 async function lojaPorDistancia(e: EmpresaTeste) {
   const codigo = randomUUID().replace(/-/g, '').slice(0, 12);
@@ -158,20 +152,26 @@ test('tela: faixas de km na aba Taxas de entrega e a taxa pelo endereço na loja
   const codigo = await lojaPorDistancia(e);
   await enderecoConhecido('Rua das Faixas, 7, São Paulo, SP', A_7_KM);
   await page.route('**/api/loja/*/cep/*', (r) => r.fulfill({ json: { cep: '01310100', rua: 'Rua das Faixas', bairro: 'Centro', cidade: 'São Paulo', uf: 'SP' } }));
+  await page.route('**/tile.openstreetmap.org/**', (r) => r.abort());
   await page.goto(`/loja/${codigo}`);
   await page.getByRole('button', { name: 'Adicionar Arroz Tipo 1 5kg' }).click();
   await page.getByRole('button', { name: 'Ver carrinho' }).click();
   await page.getByRole('button', { name: 'Continuar', exact: true }).click();
   await page.getByLabel('Nome').fill('Maria Silva');
   await page.getByLabel('Celular (WhatsApp)').fill('11987654321');
-  await expect(page.getByTestId('taxa-ENTREGA')).toHaveText('Pelo endereço');
-  await expect(page.getByTestId('taxa-RETIRADA')).toHaveText('Grátis');
+  await page.getByRole('button', { name: 'Continuar', exact: true }).click();
+  await page.getByTestId('loja-endereco-novo').click();
   await page.getByLabel('CEP').fill('01310100');
   await expect(page.getByLabel('Rua')).toHaveValue('Rua das Faixas');
   await page.getByLabel('Número', { exact: true }).fill('7');
+  // Primeira vez neste endereço: confirma o pino, que abre no lugar achado no mapa.
+  await page.getByRole('button', { name: 'Usar este endereço' }).click();
+  await page.getByRole('button', { name: 'Confirmar este local' }).click();
+  await expect(page.getByTestId('taxa-RETIRADA')).toHaveText('Grátis');
   await expect(page.getByTestId('taxa-ENTREGA')).toHaveText('R$ 10,00');
   await expect(page.getByTestId('taxa-EXPRESSA')).toHaveText('R$ 15,00');
   await page.screenshot({ path: 'test-results/loja-taxa-distancia.png', fullPage: true });
+  await page.getByRole('button', { name: 'Continuar', exact: true }).click();
   await page.getByRole('button', { name: 'Enviar pedido · R$ 34,90' }).click();
   await expect(page.getByRole('heading', { name: /Pedido nº \d+ enviado!/ })).toBeVisible();
   const [salvo] = await sql<{ taxa_centavos: number }>(`SELECT taxa_centavos FROM pedidos WHERE empresa_id = $1 ORDER BY criado_em DESC LIMIT 1`, [e.id]);

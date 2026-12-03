@@ -1,6 +1,7 @@
 import { createHash, randomUUID } from 'node:crypto';
 import { expect, test } from '@playwright/test';
 import { criarEmpresa, pedir, sql, superToken, type EmpresaTeste } from './apoio';
+import { enderecoConhecido, pontoConhecido } from './apoio-entregas';
 
 let tokenSuper: string;
 
@@ -56,6 +57,11 @@ const pedido = (extra: Record<string, unknown> = {}) => ({
   ...extra,
 });
 
+test.beforeEach(async ({ page }) => {
+  const ipDaPagina = ip();
+  await page.route('**/api/loja/**', (r) => r.fallback({ headers: { ...r.request().headers(), 'x-forwarded-for': ipDaPagina } }));
+});
+
 test.beforeAll(async () => {
   tokenSuper = await superToken();
 });
@@ -63,6 +69,8 @@ test.beforeAll(async () => {
 test('o cliente compra pelo celular: busca, carrinho, CEP, troco, preço que mudou e acompanhamento', async ({ page }) => {
   const e = await criarEmpresa(tokenSuper);
   const codigo = await lojaNoAr(e);
+  await enderecoConhecido('Praça da Sé, 10, São Paulo, SP', { lat: -23.55, lon: -46.633 });
+  await page.route('**/tile.openstreetmap.org/**', (r) => r.abort());
   await page.setViewportSize({ width: 390, height: 844 });
   // A busca de CEP real sai para a internet: aqui a resposta é fixa.
   await page.route('**/api/loja/*/cep/*', (r) => r.fulfill({ json: { cep: '01001000', rua: 'Praça da Sé', bairro: 'Sé', cidade: 'São Paulo', uf: 'SP' } }));
@@ -101,11 +109,18 @@ test('o cliente compra pelo celular: busca, carrinho, CEP, troco, preço que mud
   await page.getByLabel('Nome').fill('Maria Silva');
   await page.getByLabel('Celular (WhatsApp)').fill('11987654321');
   await expect(page.getByLabel('Celular (WhatsApp)')).toHaveValue('(11) 98765-4321');
+  await page.getByRole('button', { name: 'Continuar', exact: true }).click();
+  await page.getByTestId('loja-endereco-novo').click();
   await page.getByLabel('CEP').fill('01001000');
   await expect(page.getByLabel('Rua')).toHaveValue('Praça da Sé');
   await expect(page.getByLabel('Estado')).toHaveValue('SP');
   await expect(page.getByText('Informe o número, ou marque “sem número”.')).toBeVisible();
   await page.getByLabel('Número', { exact: true }).fill('10');
+  await page.getByRole('button', { name: 'Usar este endereço' }).click();
+  await expect(page.getByText('O pino está no lugar certo?', { exact: false })).toBeVisible();
+  await page.getByRole('button', { name: 'Confirmar este local' }).click();
+  await expect(page.getByTestId('taxa-ENTREGA')).toHaveText('R$ 5,00');
+  await page.getByRole('button', { name: 'Continuar', exact: true }).click();
   await page.getByText('Dinheiro', { exact: true }).click();
   await page.getByLabel('Troco para quanto?').fill('100');
   await expect(page.getByTestId('troco')).toHaveText('Seu troco: R$ 36,71');
@@ -144,10 +159,12 @@ test('o cliente compra pelo celular: busca, carrinho, CEP, troco, preço que mud
   expect(erros.filter((t) => !/Failed to load resource/.test(t))).toEqual([]);
 });
 
-test('localização do cliente: opcional, vai com o pedido, e o servidor só guarda números válidos', async ({ page, context }) => {
+test('localização do cliente: vira o endereço, vai com o pedido, e o servidor só guarda números válidos', async ({ page, context }) => {
   const e = await criarEmpresa(tokenSuper);
   const codigo = await lojaNoAr(e);
   await context.grantPermissions(['geolocation']);
+  await pontoConhecido({ lat: -23.55052, lon: -46.633309 }, { cep: '01001000', rua: 'Praça da Sé', numero: '', bairro: 'Sé', cidade: 'São Paulo', uf: 'SP' });
+  await page.route('**/tile.openstreetmap.org/**', (r) => r.abort());
   await context.setGeolocation({ latitude: -23.5505199, longitude: -46.6333094, accuracy: 18 });
   await page.setViewportSize({ width: 390, height: 844 });
   await page.route('**/api/loja/*/cep/*', (r) => r.fulfill({ json: { cep: '01001000', rua: 'Praça da Sé', bairro: 'Sé', cidade: 'São Paulo', uf: 'SP' } }));
@@ -161,21 +178,26 @@ test('localização do cliente: opcional, vai com o pedido, e o servidor só gua
   await page.getByLabel('Nome').fill('Maria Silva');
   await page.getByLabel('Celular (WhatsApp)').fill('11987654321');
 
-  // Desistir antes de enviar: o ponto não vai.
+  await page.getByRole('button', { name: 'Continuar', exact: true }).click();
+  // O celular acha a rua; o número o cliente confere.
   await page.getByRole('button', { name: /Usar minha localização/ }).click();
-  const quadro = page.getByTestId('localizacao-cliente');
-  await expect(quadro).toContainText('Localização enviada junto com o pedido');
-  await expect(quadro.getByRole('link', { name: 'Conferir no mapa' })).toHaveAttribute('href', 'https://www.google.com/maps/search/?api=1&query=-23.55052,-46.633309');
-  await quadro.getByRole('button', { name: 'Não enviar' }).click();
-  await expect(quadro).toHaveCount(0);
-  await page.getByRole('button', { name: /Usar minha localização/ }).click();
-  await expect(quadro).toBeVisible();
-  // O endereço continua obrigatório.
-  await expect(page.getByRole('button', { name: /Enviar pedido/ })).toBeDisabled();
-  await page.getByLabel('CEP').fill('01001000');
+  await expect(page.getByText('Achamos a sua localização. Confira o endereço e o número.')).toBeVisible();
   await expect(page.getByLabel('Rua')).toHaveValue('Praça da Sé');
+  await expect(page.getByLabel('CEP')).toHaveValue('01001-000');
+  await expect(page.getByRole('button', { name: 'Usar este endereço' })).toBeDisabled();
   await page.getByLabel('Número', { exact: true }).fill('10');
   await page.screenshot({ path: 'test-results/loja-localizacao.png', fullPage: true });
+  // Trocou a rua: o ponto do celular precisa ser confirmado no mapa.
+  await page.getByLabel('Rua').fill('Rua Direita');
+  await page.getByRole('button', { name: 'Usar este endereço' }).click();
+  await expect(page.getByTestId('mapa-pino')).toBeVisible();
+  await page.screenshot({ path: 'test-results/loja-pino.png', fullPage: true });
+  await page.getByRole('button', { name: 'Voltar', exact: false }).first().click();
+  // A rua que o celular achou: segue direto, sem o mapa.
+  await page.getByLabel('Rua').fill('Praça da Sé');
+  await page.getByRole('button', { name: 'Usar este endereço' }).click();
+  await expect(page.getByTestId('taxa-ENTREGA')).toHaveText('R$ 5,00');
+  await page.getByRole('button', { name: 'Continuar', exact: true }).click();
   await page.getByRole('button', { name: /Enviar pedido/ }).click();
   await expect(page.getByRole('heading', { name: 'Pedido nº 1 enviado!' })).toBeVisible();
   const [salvo] = await sql(`SELECT endereco FROM pedidos WHERE empresa_id = $1`, [e.id]);
@@ -203,6 +225,130 @@ test('localização do cliente: opcional, vai com o pedido, e o servidor só gua
   expect(erros.filter((t) => !/Failed to load resource/.test(t))).toEqual([]);
 });
 
+test('endereço do cliente: pino na primeira vez, direto depois de entregue, pino de novo com ocorrência', async ({ page }) => {
+  const e = await criarEmpresa(tokenSuper);
+  const outra = await criarEmpresa(tokenSuper);
+  const codigo = await lojaNoAr(e);
+  const codigoOutra = await lojaNoAr(outra);
+  const CPF = '52998224725';
+  const end = { ...ENDERECO, rua: 'Rua do Pino Guardado', numero: '30' };
+  const PONTO = { latitude: -23.541234, longitude: -46.621234, precisaoMetros: 10 };
+  await enderecoConhecido('Rua do Pino Guardado, 30, São Paulo, SP', { lat: -23.55, lon: -46.633 });
+  const conferir = async (c: string, documento: string | null) => (await pedir('POST', `/loja/${c}/cliente/endereco`, { corpo: { endereco: end, documento }, ip: ip() })).j;
+  const pino = { confirmado: false, ponto: { lat: -23.55, lon: -46.633 }, origem: 'ENDERECO' };
+  expect(await conferir(codigo, CPF)).toEqual(pino);
+
+  const novo = await pedir('POST', `/loja/${codigo}/pedidos`, { corpo: pedido({ itens: [{ codigo: '20', quantidade: 11, precoCentavos: 299 }], endereco: { ...end, localizacao: PONTO }, documento: CPF }), ip: ip() });
+  expect(novo.status, JSON.stringify(novo.j)).toBe(201);
+  // Gravado: a lista traz o endereço, nunca o ponto. Só nesta loja.
+  const lista = (await pedir('POST', `/loja/${codigo}/cliente/enderecos`, { corpo: { cpf: CPF }, ip: ip() })).j.enderecos;
+  expect(lista).toHaveLength(1);
+  expect(lista[0]).toMatchObject({ rua: 'Rua do Pino Guardado', numero: '30' });
+  expect(lista[0]).not.toHaveProperty('localizacao');
+  expect((await pedir('POST', `/loja/${codigoOutra}/cliente/enderecos`, { corpo: { cpf: CPF }, ip: ip() })).j).toEqual({ enderecos: [] });
+  expect(JSON.stringify((await pedir('GET', `/loja/pedido/${novo.j.codigo}`)).j)).not.toContain('-23.541234');
+  // Pedido ainda aberto não confirma o local.
+  expect(await conferir(codigo, CPF)).toEqual(pino);
+
+  await sql(`UPDATE pedidos SET situacao = 'CONCLUIDO' WHERE empresa_id = $1`, [e.id]);
+  expect(await conferir(codigo, CPF)).toEqual({ confirmado: true, ponto: null, origem: null });
+  // Outro documento, sem documento ou outra loja: não herda a confirmação.
+  expect(await conferir(codigo, '11144477735')).toEqual(pino);
+  expect(await conferir(codigo, null)).toEqual(pino);
+  expect(await conferir(codigoOutra, CPF)).toEqual(pino);
+
+  // Na tela: escolhe o endereço e cai direto nas formas de entrega; o ponto guardado vai com o pedido.
+  await page.setViewportSize({ width: 390, height: 844 });
+  await page.route('**/tile.openstreetmap.org/**', (r) => r.abort());
+  await page.goto(`/loja/${codigo}`);
+  const comprar = async () => {
+    await page.getByRole('button', { name: 'Adicionar Arroz Tipo 1 5kg' }).click();
+    await page.getByRole('button', { name: 'Mais um Arroz Tipo 1 5kg' }).click();
+    await page.getByRole('button', { name: 'Ver carrinho' }).click();
+    await page.getByRole('button', { name: 'Continuar', exact: true }).click();
+    await page.getByTestId('loja-cpf').fill(CPF);
+    await page.getByLabel('Nome').fill('Maria Silva');
+    await page.getByLabel('Celular (WhatsApp)').fill('11987654321');
+    await page.getByRole('button', { name: 'Continuar', exact: true }).click();
+    await page.screenshot({ path: 'test-results/loja-enderecos.png', fullPage: true });
+    await page.getByTestId('loja-endereco-cadastro').filter({ hasText: 'Rua do Pino Guardado, 30' }).click();
+  };
+  await comprar();
+  await expect(page.getByTestId('taxa-ENTREGA')).toHaveText('R$ 5,00');
+  await page.screenshot({ path: 'test-results/loja-formas.png', fullPage: true });
+  await page.getByRole('button', { name: 'Continuar', exact: true }).click();
+  await page.getByRole('button', { name: /Enviar pedido/ }).click();
+  await expect(page.getByRole('heading', { name: 'Pedido nº 2 enviado!' })).toBeVisible();
+  const [salvo] = await sql(`SELECT id, endereco, cliente_documento FROM pedidos WHERE empresa_id = $1 AND numero = 2`, [e.id]);
+  expect(salvo.endereco.localizacao).toEqual(PONTO);
+  expect(salvo.cliente_documento).toBe(CPF);
+
+  // A entrega deste teve ocorrência: o pino volta.
+  await sql(`UPDATE pedidos SET situacao = 'CONCLUIDO' WHERE id = $1`, [salvo.id]);
+  expect((await conferir(codigo, CPF)).confirmado).toBe(true);
+  const parada = JSON.stringify({ lat: -23.55, lon: -46.63, endereco: 'Rua do Pino Guardado, 30', contato: '', telefone: '', instrucoes: '' });
+  await sql(
+    `INSERT INTO chamadas_entrega (id, empresa_id, numero, tipo, situacao, origem, destino, metros, segundos, estimada, valor_centavos, codigo_confirmacao, pedido_id, ocorrencia, historico, atualizado_em)
+     VALUES ($1, $2, 1, 'ENTREGA', 'CONCLUIDA', $3, $3, 1000, 60, true, 800, '1234', $4, '{"motivo":"OUTRO"}', '[]', now())`,
+    [randomUUID(), e.id, parada, salvo.id],
+  );
+  expect(await conferir(codigo, CPF)).toEqual(pino);
+  await page.goto(`/loja/${codigo}`);
+  await comprar();
+  await expect(page.getByTestId('mapa-pino')).toBeVisible();
+  expect(await page.content()).not.toContain('23.541234');
+});
+
+test('localização: bloqueada avisa e deixa os outros caminhos; imprecisa abre o mapa; endereço não achado exige o pino', async ({ page, context }) => {
+  const e = await criarEmpresa(tokenSuper);
+  const codigo = await lojaNoAr(e);
+  const P = { lat: -23.5611, lon: -46.6111 };
+  await pontoConhecido(P, { cep: '01001000', rua: 'Praça da Sé', numero: '7', bairro: 'Sé', cidade: 'São Paulo', uf: 'SP' });
+  await enderecoConhecido('Rua Que Ninguém Acha, 1, São Paulo, SP', null);
+  await page.setViewportSize({ width: 390, height: 844 });
+  await page.route('**/tile.openstreetmap.org/**', (r) => r.abort());
+  await page.route('**/api/loja/*/cep/*', (r) => r.fulfill({ json: { cep: '01001000', rua: '', bairro: 'Sé', cidade: 'São Paulo', uf: 'SP' } }));
+  await page.goto(`/loja/${codigo}`);
+  await page.getByRole('button', { name: 'Adicionar Arroz Tipo 1 5kg' }).click();
+  await page.getByRole('button', { name: 'Mais um Arroz Tipo 1 5kg' }).click();
+  await page.getByRole('button', { name: 'Ver carrinho' }).click();
+  await page.getByRole('button', { name: 'Continuar', exact: true }).click();
+  await page.getByLabel('Nome').fill('Maria Silva');
+  await page.getByLabel('Celular (WhatsApp)').fill('11987654321');
+  await page.getByRole('button', { name: 'Continuar', exact: true }).click();
+  await page.getByRole('button', { name: /Usar minha localização/ }).click();
+  await expect(page.getByRole('alert')).toContainText('A localização está bloqueada');
+
+  await context.grantPermissions(['geolocation']);
+  await context.setGeolocation({ latitude: P.lat, longitude: P.lon, accuracy: 900 });
+  await page.getByRole('button', { name: /Usar minha localização/ }).click();
+  await expect(page.getByLabel('Rua')).toHaveValue('Praça da Sé');
+  await page.getByRole('button', { name: 'Usar este endereço' }).click();
+  await expect(page.getByTestId('mapa-pino')).toBeVisible();
+  await page.getByRole('button', { name: 'Voltar', exact: false }).first().click();
+  await page.getByRole('button', { name: 'Outro endereço' }).click();
+
+  await page.getByTestId('loja-endereco-novo').click();
+  await page.getByLabel('CEP').fill('01001000');
+  await page.getByLabel('Rua').fill('Rua Que Ninguém Acha');
+  await page.getByLabel('Número', { exact: true }).fill('1');
+  await page.getByRole('button', { name: 'Usar este endereço' }).click();
+  await expect(page.getByText('Não achamos este endereço no mapa.', { exact: false })).toBeVisible();
+  await expect(page.getByRole('button', { name: 'Confirmar este local' })).toBeDisabled();
+  const q = (await page.getByTestId('mapa-pino').boundingBox())!;
+  await page.mouse.move(q.x + 150, q.y + 200);
+  await page.mouse.down();
+  await page.mouse.move(q.x + 60, q.y + 120, { steps: 8 });
+  await page.mouse.up();
+  for (let i = 0; i < 14 && !(await page.getByRole('button', { name: 'Confirmar este local' }).isEnabled()); i++) await page.getByRole('button', { name: 'Zoom in' }).click();
+  await page.getByRole('button', { name: 'Confirmar este local' }).click();
+  await page.getByRole('button', { name: 'Continuar', exact: true }).click();
+  await page.getByRole('button', { name: /Enviar pedido/ }).click();
+  await expect(page.getByRole('heading', { name: 'Pedido nº 1 enviado!' })).toBeVisible();
+  const [salvo] = await sql(`SELECT endereco FROM pedidos WHERE empresa_id = $1`, [e.id]);
+  expect(salvo.endereco.localizacao).toMatchObject({ precisaoMetros: 10 });
+});
+
 test('retirada com mapa, WhatsApp da loja com o pedido, e observação por produto respondida pela loja', async ({ page }) => {
   const e = await criarEmpresa(tokenSuper);
   const codigo = await lojaNoAr(e, { config: { ...CONFIG, whatsappLoja: '11987654321', localRetirada: { latitude: -23.55052, longitude: -46.633309 } } });
@@ -224,9 +370,12 @@ test('retirada com mapa, WhatsApp da loja com o pedido, e observação por produ
 
   await page.getByLabel('Nome').fill('Maria Silva');
   await page.getByLabel('Celular (WhatsApp)').fill('11912345678');
-  await page.getByText('Retirar no local').click();
+  await page.getByRole('button', { name: 'Continuar', exact: true }).click();
+  await page.getByRole('button', { name: 'Vou retirar na loja' }).click();
+  await expect(page.getByTestId('passo-entrega').getByRole('radio')).toHaveCount(1);
   await expect(page.getByText('Retire em:')).toBeVisible();
   await expect(page.getByTestId('mapa-retirada')).toHaveAttribute('href', 'https://www.google.com/maps/search/?api=1&query=-23.55052,-46.633309');
+  await page.getByRole('button', { name: 'Continuar', exact: true }).click();
   await page.getByRole('button', { name: /Enviar pedido/ }).click();
   await expect(page.getByRole('heading', { name: 'Pedido nº 1 enviado!' })).toBeVisible();
   const [salvo] = await sql(`SELECT id, itens FROM pedidos WHERE empresa_id = $1`, [e.id]);

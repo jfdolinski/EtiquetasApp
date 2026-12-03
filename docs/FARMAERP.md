@@ -169,8 +169,8 @@ com o andamento pelo caixa (abaixo), a loja nem muda mais os itens no Flow.
 ### Cliente do pedido (CPF)
 
 Com a chave do FarmaERP gerada, a página da loja (`/loja/<codigo>`) **exige o CPF** (só CPF, conferido
-pelos dígitos; serve também para a nota fiscal). Sem a chave, segue como antes: CPF ou CNPJ opcional,
-só quando a loja emite nota. A venda do vendedor pelo aplicativo não pede CPF.
+pelos dígitos; serve também para a nota fiscal). Sem a chave, o CPF é opcional (ou CNPJ, quando a
+loja emite nota). A venda do vendedor pelo aplicativo não pede CPF.
 
 Ao gravar o pedido, o servidor do Flow procura o cliente no FarmaERP:
 
@@ -190,10 +190,11 @@ número, até 40 caracteres de letras, números, `.`, `_` e `-`) ou `{"customer"
 - **Endereços na página, e só eles:** quando o cliente digita um CPF válido, a loja chama
   `POST /api/loja/{código}/cliente/enderecos` (`{"cpf": "..."}`, 10 por minuto) e o Flow faz a mesma busca.
   Os endereços de `customer.addresses` (até 10, o principal primeiro; `number` vazio ou "S/N" vira sem
-  número, `reference` vai junto do complemento) aparecem para escolher, com "+ Novo endereço" para digitar
-  outro. Nome, telefones, e-mail e código nunca saem do servidor. Não achou, falhou ou CPF inválido: a
+  número, `reference` vai junto do complemento) aparecem para escolher, depois dos endereços dos pedidos
+  do mesmo CPF no Flow (sem o ponto no mapa), com "+ Novo endereço" para digitar outro. As etapas estão em
+  [PEDIDOS.md](PEDIDOS.md). Nome, telefones, e-mail e código nunca saem do servidor. Não achou, falhou ou CPF inválido: a
   mesma lista vazia. **Decisão do dono do sistema:** quem souber o CPF de alguém vê os endereços cadastrados
-  dessa pessoa nas lojas com o FarmaERP.
+  dessa pessoa e os que ela já usou em pedidos da loja.
 - **O CPF vai no corpo, assinado**, nunca no endereço, e não aparece no log do Flow.
 - **No pedido** (`GET /orders`), `customer` ganhou:
   - `document`: o CPF, só dígitos;

@@ -25,6 +25,18 @@ Tudo é por empresa (`empresa_id`): configuração, catálogo, pedidos, numeraç
 - Limite de pedidos por endereço de acesso.
 - O servidor confere tudo de novo: preço, estoque, mínimo, horário, modalidade. Se preço ou estoque mudaram, não grava: mostra o que mudou e o cliente confirma de novo. O cliente nunca define preço.
 
+### Fechar a compra, em etapas
+
+1. **Você:** CPF, nome e celular. O CPF é obrigatório só na loja do FarmaERP; nas outras é opcional (CPF ou CNPJ, se a loja emite nota).
+2. **Endereço:** "Usar minha localização", os endereços do cliente ou "Novo endereço". "Vou retirar na loja" pula esta parte.
+   - Os endereços vêm dos pedidos do mesmo CPF nesta loja (não cancelados) e do cadastro do FarmaERP, até 10, sem repetir e **sem o ponto no mapa**.
+   - Quem decide se o endereço já está confirmado é o servidor (`POST /loja/:codigo/cliente/endereco`). Vale o pedido terminado mais novo do mesmo CPF no mesmo local (`chaveDoLocal`): concluído e sem ocorrência, segue e usa o ponto dele; com ocorrência ou devolução, o cliente confirma o pino. Sem entrega anterior, também confirma.
+   - Minha localização: o servidor descobre a rua (`POST /loja/:codigo/local`, Nominatim) e o cliente confere. GPS com mais de 100 m de erro ou rua trocada abre o mapa.
+   - O mapa abre no endereço achado ou perto da loja; sem achar o endereço, o cliente precisa mover o mapa.
+   - O endereço usado fica gravado no pedido, com o ponto. Na faxina de 180 dias sai junto com o CPF. O ponto não fica no aparelho nem volta para a página.
+3. **Entrega:** cada forma com o seu preço. Com a taxa pela distância, a conta usa faixas de km, adicionais, mínimo e acréscimo da forma; na agendada, os adicionais da hora da coleta. Com a taxa por distância desligada, valem os valores fixos da loja.
+4. **Pagamento**, observação, resumo e envio.
+
 ## Pedido mínimo
 
 Opcional por empresa. Abaixo dele, o botão de enviar fica bloqueado com "Faltam R$ X".

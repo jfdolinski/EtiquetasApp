@@ -343,7 +343,7 @@ export class ChamadasService implements OnApplicationBootstrap, OnModuleDestroy 
     const rota = await this.mapas.rotaPorPontos([c.origem, ...coletas, c.destino, ...extras]);
     const valorTabelaCentavos = valorDaChamada(cfg.precos[c.tipo], rota.metros, extras.length + coletas.length);
     const clientes = c.tipo === 'ENTREGA' ? [c.destino, ...extras] : [pontoDoCliente(c.tipo, c.origem, c.destino)];
-    const adicionais = adicionaisQueValem(cfg.adicionais, valorTabelaCentavos, momentoNoFuso(new Date(), config().fusoHorario), clientes);
+    const adicionais = adicionaisQueValem(cfg.adicionais, valorTabelaCentavos, momentoNoFuso(c.agendadaPara ? new Date(c.agendadaPara) : new Date(), config().fusoHorario), clientes);
     const bruto = valorTabelaCentavos + totalDosAdicionais(adicionais);
     // A taxa de entrega (com o mínimo da plataforma) e a parte do entregador nela.
     const taxaCentavos = comMinimo(bruto, await this.empresas.valorMinimo());
@@ -358,7 +358,7 @@ export class ChamadasService implements OnApplicationBootstrap, OnModuleDestroy 
    * sem ela, o endereço procurado no mapa. Sem base, sem ponto ou fora do que a chamada aceita
    * (mesmo lugar, mais de 200 km), `taxaCentavos` nulo.
    */
-  async taxaAteOCliente(empresaId: string, e: EnderecoPedido): Promise<{ medida: MedidaDaTaxa; metros: number | null; taxaCentavos: number | null }> {
+  async taxaAteOCliente(empresaId: string, e: EnderecoPedido, quando: string | null = null): Promise<{ medida: MedidaDaTaxa; metros: number | null; taxaCentavos: number | null }> {
     const semMedir = { medida: 'SEM_PONTO' as const, metros: null, taxaCentavos: null };
     const { base } = await this.empresas.config(empresaId);
     if (!base) return semMedir;
@@ -368,24 +368,43 @@ export class ChamadasService implements OnApplicationBootstrap, OnModuleDestroy 
       ponto = { lat: e.localizacao.latitude, lon: e.localizacao.longitude };
       medida = 'LOCALIZACAO';
     } else {
-      const achados = await this.mapas.geocodificar(`${e.rua}, ${e.semNumero ? '' : e.numero}, ${e.cidade}, ${e.uf}`).catch(() => []);
-      if (achados[0]) {
-        ponto = { lat: achados[0].lat, lon: achados[0].lon };
+      const achado = await this.pontoDoEndereco(e);
+      if (achado) {
+        ponto = achado;
         medida = 'ENDERECO';
       }
     }
     if (!ponto) return semMedir;
-    const t = await this.taxaAtePonto(empresaId, ponto, textoEndereco(e));
+    const t = await this.taxaAtePonto(empresaId, ponto, textoEndereco(e), quando);
     return t ? { medida, ...t } : semMedir;
   }
 
+  /** O endereço procurado no mapa; nulo sem achar. */
+  async pontoDoEndereco(e: EnderecoPedido): Promise<{ lat: number; lon: number } | null> {
+    const achados = await this.mapas.geocodificar(`${e.rua}, ${e.semNumero ? '' : e.numero}, ${e.cidade}, ${e.uf}`).catch(() => []);
+    return achados[0] ? { lat: achados[0].lat, lon: achados[0].lon } : null;
+  }
+
+  enderecoDoPonto(p: { lat: number; lon: number }) {
+    return this.mapas.enderecoDoPonto(p);
+  }
+
+  mapa() {
+    return this.mapas.configuracaoDoMapa();
+  }
+
+  async pontoDaLoja(empresaId: string): Promise<{ lat: number; lon: number } | null> {
+    const { base } = await this.empresas.config(empresaId);
+    return base ? { lat: base.lat, lon: base.lon } : null;
+  }
+
   /** Taxa de uma Entrega da base até o ponto (a mesma conta da prévia); nula sem base ou recusada. */
-  async taxaAtePonto(empresaId: string, ponto: { lat: number; lon: number }, endereco: string): Promise<{ metros: number; taxaCentavos: number } | null> {
+  async taxaAtePonto(empresaId: string, ponto: { lat: number; lon: number }, endereco: string, quando: string | null = null): Promise<{ metros: number; taxaCentavos: number } | null> {
     const { base } = await this.empresas.config(empresaId);
     if (!base) return null;
     const vazio = { contato: '', telefone: '', instrucoes: '' };
     try {
-      const p = await this.previa(empresaId, { tipo: 'ENTREGA', origem: { lat: base.lat, lon: base.lon, endereco: base.endereco.trim().length >= 5 ? base.endereco : 'Base da empresa', ...vazio }, destino: { ...ponto, endereco: (endereco.trim().length >= 5 ? endereco : 'Endereço do cliente').slice(0, 300), ...vazio }, serieEsperada: null, observacao: '' });
+      const p = await this.previa(empresaId, { tipo: 'ENTREGA', origem: { lat: base.lat, lon: base.lon, endereco: base.endereco.trim().length >= 5 ? base.endereco : 'Base da empresa', ...vazio }, destino: { ...ponto, endereco: (endereco.trim().length >= 5 ? endereco : 'Endereço do cliente').slice(0, 300), ...vazio }, serieEsperada: null, observacao: '', agendadaPara: quando });
       return { metros: p.metros, taxaCentavos: p.taxaCentavos };
     } catch {
       return null;

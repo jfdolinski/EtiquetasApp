@@ -1,6 +1,11 @@
 import { describe, expect, it } from 'vitest';
 import {
   categoriasDoCatalogo,
+  chaveDoEnderecoDoCliente,
+  chaveDoLocal,
+  enderecosParaEscolher,
+  localConfirmado,
+  MAX_ENDERECOS_DO_CLIENTE,
   centavosDe,
   colunasSugeridasPedidos,
   CONFIG_PEDIDOS_PADRAO,
@@ -458,5 +463,28 @@ describe('retirada no mapa, WhatsApp da loja e observação por produto', () => 
     expect(m).toContain('Total R$ 10,00');
     expect(m).toContain('Acompanhamento: https://loja/x');
     expect(linkWhatsAppDaLoja('11987654321', 'oi')).toBe('https://wa.me/5511987654321?text=oi');
+  });
+});
+
+describe('endereços do cliente', () => {
+  const e = { cep: '01001000', rua: 'Praça da Sé', numero: '10', semNumero: false, complemento: '', bairro: 'Sé', cidade: 'São Paulo', uf: 'SP' };
+  const loc = { latitude: -23.5, longitude: -46.6, precisaoMetros: 5 };
+  it('o mesmo local ignora acento, CEP, bairro e complemento', () => {
+    expect(chaveDoLocal({ ...e, rua: 'praca  DA SE', cep: '', bairro: 'Centro', complemento: 'Ap 1' })).toBe(chaveDoLocal(e));
+    expect(chaveDoLocal({ ...e, numero: '11' })).not.toBe(chaveDoLocal(e));
+    expect(chaveDoEnderecoDoCliente({ ...e, complemento: 'Ap 1' })).not.toBe(chaveDoEnderecoDoCliente(e));
+  });
+  it('a lista não repete, tem limite e nunca leva o ponto', () => {
+    expect(enderecosParaEscolher([{ ...e, localizacao: loc }, e])).toEqual([e]);
+    expect(enderecosParaEscolher(Array.from({ length: 30 }, (_, i) => ({ ...e, numero: String(i) })))).toHaveLength(MAX_ENDERECOS_DO_CLIENTE);
+  });
+  it('o pedido mais novo decide', () => {
+    const ok = { concluido: true, ocorrencia: false, localizacao: loc };
+    const problema = { ...ok, ocorrencia: true };
+    const cancelado = { ...ok, concluido: false };
+    expect(localConfirmado([])).toBeNull();
+    expect(localConfirmado([cancelado, ok])).toBe(ok);
+    expect(localConfirmado([problema, ok])).toBeNull();
+    expect(localConfirmado([ok, problema])).toBe(ok);
   });
 });

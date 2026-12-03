@@ -56,7 +56,7 @@ function montar(extra: Record<string, unknown> = {}, empresa: Record<string, unk
     $transaction: jest.fn(async (f: (t: typeof tx) => Promise<unknown>) => f(tx)),
   };
   const auditoria = { registrar: jest.fn() };
-  const chamadas = { taxaAteOCliente: jest.fn(async () => ({ medida: 'ENDERECO', metros: 7000, taxaCentavos: 1000 } as { medida: string; metros: number | null; taxaCentavos: number | null })) };
+  const chamadas = { mapa: () => ({ blocos: '', atribuicao: '', zoomMaximo: 19 }), taxaAteOCliente: jest.fn(async () => ({ medida: 'ENDERECO', metros: 7000, taxaCentavos: 1000 } as { medida: string; metros: number | null; taxaCentavos: number | null })) };
   const ceps = { consultar: jest.fn(async () => ({ cep: '01001000', rua: 'Praça da Sé', bairro: 'Sé', cidade: 'São Paulo', uf: 'SP' })) };
   const clientes = {
     pedidosDescem: jest.fn(async () => false),

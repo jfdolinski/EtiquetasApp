@@ -36,6 +36,30 @@ export function chaveDoEndereco(texto: string): string {
     .trim();
 }
 
+export interface EnderecoDoPonto {
+  cep: string;
+  rua: string;
+  numero: string;
+  bairro: string;
+  cidade: string;
+  uf: string;
+}
+
+/** Só no Brasil e com a cidade; o resto o cliente completa. */
+export function enderecoDoNominatim(j: unknown): EnderecoDoPonto | null {
+  const a = (j as { address?: Record<string, unknown> } | null)?.address;
+  if (!a || a.country_code !== 'br') return null;
+  const s = (max: number, ...ks: string[]) => {
+    const v = ks.map((k) => a[k]).find((x): x is string => typeof x === 'string' && !!x.trim());
+    return (v ?? '').trim().slice(0, max);
+  };
+  const cidade = s(80, 'city', 'town', 'village', 'municipality');
+  if (!cidade) return null;
+  const uf = /^BR-([A-Z]{2})$/.exec(s(10, 'ISO3166-2-lvl4'))?.[1] ?? '';
+  const cep = s(20, 'postcode').replace(/\D/g, '');
+  return { cep: cep.length === 8 ? cep : '', rua: s(120, 'road', 'pedestrian', 'residential'), numero: s(10, 'house_number'), bairro: s(80, 'suburb', 'neighbourhood', 'quarter', 'city_district'), cidade, uf };
+}
+
 interface RespostaNominatim {
   lat?: string;
   lon?: string;
@@ -69,6 +93,27 @@ export class MapasService implements ProvedorMapas {
       update: { resultados: resultados as never, criadoEm: new Date() },
     });
     return resultados;
+  }
+
+  /** Rua, bairro, cidade e CEP do ponto (o que o mapa souber); nulo sem achar ou fora do ar. */
+  async enderecoDoPonto(p: Ponto): Promise<EnderecoDoPonto | null> {
+    const chave = `ponto ${p.lat.toFixed(5)} ${p.lon.toFixed(5)}`;
+    const guardado = await this.prisma.cacheGeocodificacao.findUnique({ where: { chave } });
+    if (guardado && Date.now() - guardado.criadoEm.getTime() < VALIDADE_CACHE_MS) return guardado.resultados as unknown as EnderecoDoPonto;
+    const m = config().mapas;
+    const url = `${m.nominatimUrl}/reverse?${new URLSearchParams({ format: 'jsonv2', lat: String(p.lat), lon: String(p.lon), zoom: '18', addressdetails: '1', 'accept-language': 'pt-BR' })}`;
+    try {
+      const achado = await this.naFila(async () => {
+        const r = await fetch(url, { headers: { 'User-Agent': m.agenteUsuario, Accept: 'application/json' }, signal: AbortSignal.timeout(TEMPO_LIMITE_MS) });
+        if (!r.ok) throw new Error(`HTTP ${r.status}`);
+        return enderecoDoNominatim(await r.json());
+      });
+      if (achado) await this.prisma.cacheGeocodificacao.upsert({ where: { chave }, create: { chave, resultados: achado as never }, update: { resultados: achado as never, criadoEm: new Date() } });
+      return achado;
+    } catch (e) {
+      this.log.warn(`Endereço do ponto falhou: ${(e as Error).message}`);
+      return null;
+    }
   }
 
   async rota(de: Ponto, para: Ponto): Promise<Rota> {

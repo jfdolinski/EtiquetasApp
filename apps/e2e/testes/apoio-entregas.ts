@@ -1,6 +1,6 @@
 import { randomUUID } from 'node:crypto';
 import { expect } from '@playwright/test';
-import { criarEmpresa, pedir, type EmpresaTeste } from './apoio';
+import { criarEmpresa, pedir, sql, type EmpresaTeste } from './apoio';
 
 /** Entregador e empresa prontos para as chamadas (testes de Entregas e do app do entregador). */
 export const PNG = 'data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mP8z8BQDwAEhQGAhKmMIQAAAABJRU5ErkJggg==';
@@ -45,4 +45,16 @@ export async function empresaComBase(tokenSuper: string): Promise<EmpresaTeste> 
 /** Um ponto a tantos metros ao norte (e a leste) de outro. */
 export function deslocar(p: { lat: number; lon: number }, norte: number, leste = 0) {
   return { lat: p.lat + norte / 111_320, lon: p.lon + leste / (111_320 * Math.cos((p.lat * Math.PI) / 180)) };
+}
+
+/** O cache de endereços responde no lugar do Nominatim (os testes nunca procuram na internet). */
+export async function enderecoConhecido(texto: string, ponto: { lat: number; lon: number } | null) {
+  const chave = texto.normalize('NFD').replace(/[\u0300-\u036f]/g, '').toLowerCase().replace(/[^a-z0-9]+/g, ' ').trim();
+  await sql(`INSERT INTO cache_geocodificacao (chave, resultados, criado_em) VALUES ($1, $2, now()) ON CONFLICT (chave) DO UPDATE SET resultados = $2, criado_em = now()`, [chave, JSON.stringify(ponto ? [{ ...ponto, endereco: texto }] : [])]);
+}
+
+/** O cache do endereço reverso: o que o celular acha neste ponto. */
+export async function pontoConhecido(p: { lat: number; lon: number }, endereco: Record<string, string>) {
+  const chave = `ponto ${p.lat.toFixed(5)} ${p.lon.toFixed(5)}`;
+  await sql(`INSERT INTO cache_geocodificacao (chave, resultados, criado_em) VALUES ($1, $2, now()) ON CONFLICT (chave) DO UPDATE SET resultados = $2, criado_em = now()`, [chave, JSON.stringify(endereco)]);
 }

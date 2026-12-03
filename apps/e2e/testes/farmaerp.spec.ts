@@ -2,7 +2,7 @@ import { createHmac, randomUUID } from 'node:crypto';
 import { createServer, type Server } from 'node:http';
 import { expect, test, type Page } from '@playwright/test';
 import { API, pedir, sql, superToken, type EmpresaTeste } from './apoio';
-import { deslocar, empresaComBase, entregadorOnline } from './apoio-entregas';
+import { deslocar, empresaComBase, enderecoConhecido, entregadorOnline } from './apoio-entregas';
 
 /** Integração com o FarmaERP (docs/FARMAERP.md): rotas /erp/v1, pedidos com ack e webhook assinado. */
 
@@ -21,13 +21,6 @@ async function erp(caminho: string, opcoes: { chave?: string; metodo?: string; c
     body: opcoes.corpo !== undefined ? JSON.stringify(opcoes.corpo) : undefined,
   });
   return { status: r.status, j: await r.json().catch(() => null) };
-}
-
-/** O cache de endereços responde no lugar do Nominatim (os testes nunca procuram na internet). */
-async function enderecoConhecido(texto: string, ponto: { lat: number; lon: number } | null) {
-  const chave = texto.normalize('NFD').replace(/[̀-ͯ]/g, '').toLowerCase().replace(/[^a-z0-9]+/g, ' ').trim();
-  const resultados = ponto ? [{ ...ponto, endereco: texto }] : [];
-  await sql(`INSERT INTO cache_geocodificacao (chave, resultados, criado_em) VALUES ($1, $2, now()) ON CONFLICT (chave) DO UPDATE SET resultados = $2, criado_em = now()`, [chave, JSON.stringify(resultados)]);
 }
 
 const entrega = (endereco: string, extra: Record<string, unknown> = {}) => ({
@@ -964,34 +957,32 @@ test('Loja com o FarmaERP: CPF obrigatório e busca do cadastro, que nunca imped
     await page.getByRole('button', { name: 'Continuar', exact: true }).click();
     await page.getByLabel('Nome').fill('Ana Souza');
     await page.getByLabel('Celular (WhatsApp)').fill('41988880000');
-    await page.getByText('Retirar no local', { exact: true }).click();
     await expect(page.getByText('Informe o seu CPF.')).toBeVisible();
-    await expect(page.getByRole('button', { name: /Enviar pedido/ })).toBeDisabled();
+    await expect(page.getByRole('button', { name: 'Continuar', exact: true })).toBeDisabled();
     await page.getByTestId('loja-cpf').fill('11111111111');
     await expect(page.getByTestId('loja-cpf')).toHaveValue('111.111.111-11');
     await expect(page.getByText('CPF inválido. Confira os números.')).toBeVisible();
     await page.getByTestId('loja-cpf').fill('52998224725');
     // Com o CPF, a entrega mostra os endereços do cadastro para escolher.
-    await page.getByText('Entrega', { exact: true }).click();
+    await page.getByRole('button', { name: 'Continuar', exact: true }).click();
     const cadastro = page.getByTestId('loja-endereco-cadastro');
     await expect(cadastro).toHaveCount(2);
     await expect(cadastro.nth(1)).toContainText('Avenida Fredolin Wolf, s/n, Sala 2 - Pilarzinho - Curitiba/PR, CEP 82115-000');
+    // Primeira entrega nele: abre o mapa para confirmar o pino.
+    await enderecoConhecido('Avenida Fredolin Wolf, , Curitiba, PR', { lat: -25.38, lon: -49.29 });
+    await page.route('**/tile.openstreetmap.org/**', (r) => r.abort());
     await cadastro.nth(1).click();
-    await expect(cadastro.nth(1)).toHaveAttribute('aria-pressed', 'true');
-    await expect(page.getByLabel('Rua')).toHaveValue('Avenida Fredolin Wolf');
-    await expect(page.getByLabel('CEP')).toHaveValue('82115-000');
-    await expect(page.getByLabel('Bairro')).toHaveValue('Pilarzinho');
-    // "+ Novo endereço" limpa o formulário para digitar outro; escolher de novo preenche.
+    await expect(page.getByTestId('mapa-pino')).toBeVisible();
+    await page.getByRole('button', { name: 'Outro endereço' }).click();
     await page.getByTestId('loja-endereco-novo').click();
     await expect(page.getByLabel('Rua')).toHaveValue('');
-    await expect(page.getByTestId('loja-endereco-novo')).toHaveAttribute('aria-pressed', 'true');
-    await cadastro.nth(1).click();
-    await expect(page.getByLabel('Rua')).toHaveValue('Avenida Fredolin Wolf');
+    await page.getByRole('button', { name: 'Outro endereço' }).click();
     const pagina = await page.content();
     for (const segredo of ['Ana do Cadastro', 'ana@exemplo.com.br', '41999990000', 'C77']) expect(pagina).not.toContain(segredo);
     // CPF inválido ou que não é cliente: a mesma resposta vazia.
     expect((await pedir('POST', `/loja/${loja}/cliente/enderecos`, { corpo: { cpf: '111.111.111-11' }, ip: ip() })).j).toEqual({ enderecos: [] });
-    await page.getByText('Retirar no local', { exact: true }).click();
+    await page.getByRole('button', { name: 'Vou retirar na loja' }).click();
+    await page.getByRole('button', { name: 'Continuar', exact: true }).click();
     await page.getByRole('button', { name: /Enviar pedido/ }).click();
     await expect(page.getByRole('heading', { name: /Pedido nº \d+ enviado!/ })).toBeVisible();
     const [salvo] = await sql<{ cliente_documento: string; cliente_farmaerp: { busca: string; codigo: string } }>(`SELECT cliente_documento, cliente_farmaerp FROM pedidos WHERE empresa_id = $1 ORDER BY criado_em DESC LIMIT 1`, [emp.id]);

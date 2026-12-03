@@ -1302,6 +1302,7 @@ model Pedido {
   @@index([empresaId, situacao])
   @@index([empresaId, criadoEm])
   @@index([empresaId, origemHash, criadoEm])
+  @@index([empresaId, clienteDocumento])
   @@index([vendedorId, criadoEm])
   @@map("pedidos")
 }

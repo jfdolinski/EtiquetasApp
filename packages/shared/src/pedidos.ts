@@ -792,6 +792,53 @@ export function problemaNoEndereco(e: EnderecoPedido | null | undefined): string
   return null;
 }
 
+const semAcento = (v: string) => (v ?? '').normalize('NFD').replace(/[\u0300-\u036f]/g, '').toLowerCase().replace(/[^a-z0-9]+/g, ' ').trim();
+
+/** O mesmo local: rua, número e cidade. CEP, bairro e complemento não mudam o ponto no mapa. */
+export const chaveDoLocal = (e: EnderecoPedido) => [e.rua, e.semNumero ? 's/n' : e.numero, e.cidade, e.uf].map(semAcento).join('|');
+
+/** O mesmo endereço na lista do cliente: no mesmo local, cada complemento é um. Com a mesma rua sem número, o bairro separa. */
+export const chaveDoEnderecoDoCliente = (e: EnderecoPedido) => [chaveDoLocal(e), semAcento(e.complemento), e.semNumero ? semAcento(e.bairro) : ''].join('|');
+
+/** Até quantos endereços a loja mostra para o cliente escolher. */
+export const MAX_ENDERECOS_DO_CLIENTE = 10;
+
+/** Sem repetir, na ordem recebida, e nunca com o ponto: quem souber o CPF não recebe a localização. */
+export function enderecosParaEscolher(lista: EnderecoPedido[]): EnderecoPedido[] {
+  const vistos = new Set<string>();
+  return lista
+    .filter((e) => {
+      const k = chaveDoEnderecoDoCliente(e);
+      return e.rua && e.cidade && !vistos.has(k) && !!vistos.add(k);
+    })
+    .slice(0, MAX_ENDERECOS_DO_CLIENTE)
+    .map(({ localizacao: _ponto, ...e }) => e);
+}
+
+/** O endereço escolhido já foi entregue sem problema (segue) ou o cliente confirma o pino no mapa. */
+export interface ConferenciaDoEndereco {
+  confirmado: boolean;
+  /** Onde o mapa abre: o endereço procurado no mapa ou, sem achar, perto da loja. Nunca o ponto guardado. */
+  ponto: { lat: number; lon: number } | null;
+  origem: 'ENDERECO' | 'LOJA' | null;
+}
+
+/** Pedido terminado no mesmo local, do mais novo para o mais velho. */
+export interface EntregaAnterior {
+  concluido: boolean;
+  ocorrencia: boolean;
+  localizacao: LocalizacaoPedido | null;
+}
+
+/** O mais novo decide: com ocorrência, o cliente confirma o local de novo; concluído sem ocorrência, segue com o ponto dele. */
+export function localConfirmado(anteriores: EntregaAnterior[]): EntregaAnterior | null {
+  for (const a of anteriores) {
+    if (a.ocorrencia) return null;
+    if (a.concluido) return a;
+  }
+  return null;
+}
+
 export const textoEndereco = (e: EnderecoPedido) =>
   `${e.rua}, ${e.semNumero ? 's/n' : e.numero}${e.complemento ? ` – ${e.complemento}` : ''} – ${e.bairro}, ${e.cidade}/${e.uf} – CEP ${formatarCep(e.cep)}`;
 
@@ -897,6 +944,8 @@ export interface CatalogoPublico {
   pedeDocumento?: boolean;
   /** Os pedidos descem para o FarmaERP: CPF obrigatório (só CPF), que também vai na nota. */
   pedeCpf?: boolean;
+  /** Os blocos do mapa do pino. */
+  mapa?: { blocos: string; atribuicao: string; zoomMaximo: number };
   faixas: FaixaAgendamento[];
   pedidoMinimoCentavos: number | null;
   itens: ItemCatalogo[];
