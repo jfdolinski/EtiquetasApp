@@ -1,7 +1,8 @@
-import { lazy, Suspense, type ReactNode } from 'react';
+import { Suspense, type ReactNode } from 'react';
 import { Navigate, Route, Routes, useLocation } from 'react-router';
 import type { CodigoPermissao } from '@etiquetas/shared';
 import { useAuth } from './auth';
+import { carregarTela } from './carregar';
 import { Layout } from './components/Layout';
 import { Agentes } from './pages/Agentes';
 import { Bancos } from './pages/Bancos';
@@ -40,14 +41,14 @@ import { Suporte } from './pages/suporte/Suporte';
 import { NotasFiscais } from './pages/nfse/NotasFiscais';
 
 // Konva e bwip-js são pesados: o editor só é baixado quando aberto.
-const EditorModelo = lazy(() => import('./pages/modelos/EditorModelo').then((m) => ({ default: m.EditorModelo })));
-const EditorPost = lazy(() => import('./pages/posts/EditorPost').then((m) => ({ default: m.EditorPost })));
-const PlayerTv = lazy(() => import('./pages/telas/PlayerTv').then((m) => ({ default: m.PlayerTv })));
-const Entregas = lazy(() => import('./pages/entregas/Entregas').then((m) => ({ default: m.Entregas })));
-const Entregadores = lazy(() => import('./pages/entregas/Entregadores').then((m) => ({ default: m.Entregadores })));
-const Loja = lazy(() => import('./pages/loja/Loja').then((m) => ({ default: m.Loja })));
-const Rastreio = lazy(() => import('./pages/rastreio/Rastreio').then((m) => ({ default: m.Rastreio })));
-const RedefinirSenhaEntregador = lazy(() => import('./pages/rastreio/RedefinirSenhaEntregador').then((m) => ({ default: m.RedefinirSenhaEntregador })));
+const EditorModelo = carregarTela(() => import('./pages/modelos/EditorModelo').then((m) => ({ default: m.EditorModelo })));
+const EditorPost = carregarTela(() => import('./pages/posts/EditorPost').then((m) => ({ default: m.EditorPost })));
+const PlayerTv = carregarTela(() => import('./pages/telas/PlayerTv').then((m) => ({ default: m.PlayerTv })));
+const Entregas = carregarTela(() => import('./pages/entregas/Entregas').then((m) => ({ default: m.Entregas })));
+const Entregadores = carregarTela(() => import('./pages/entregas/Entregadores').then((m) => ({ default: m.Entregadores })));
+const Loja = carregarTela(() => import('./pages/loja/Loja').then((m) => ({ default: m.Loja })));
+const Rastreio = carregarTela(() => import('./pages/rastreio/Rastreio').then((m) => ({ default: m.Rastreio })));
+const RedefinirSenhaEntregador = carregarTela(() => import('./pages/rastreio/RedefinirSenhaEntregador').then((m) => ({ default: m.RedefinirSenhaEntregador })));
 
 function Protegida({ children, permissao, superAdmin }: { children: ReactNode; permissao?: CodigoPermissao; superAdmin?: boolean }) {
   const { usuario, pode } = useAuth();

@@ -22,7 +22,10 @@ export function ConversaDaChamada({ chamadaId, gerencia }: { chamadaId: string; 
     },
   });
   const n = data?.mensagens.length ?? 0;
-  useEffect(() => fim.current?.scrollIntoView({ block: 'nearest' }), [n]);
+  // Entre chaves: no Chrome novo scrollIntoView devolve uma promessa, e o React a tomaria por função de limpeza.
+  useEffect(() => {
+    fim.current?.scrollIntoView({ block: 'nearest' });
+  }, [n]);
   const aoEnviar = (e: FormEvent) => {
     e.preventDefault();
     if (texto.trim()) enviar.mutate();

@@ -1,4 +1,5 @@
-import { lazy, Suspense, useEffect, useMemo, useRef, useState } from 'react';
+import { Suspense, useEffect, useMemo, useRef, useState } from 'react';
+import { carregarTela } from '../../carregar';
 import {
   centavosDe,
   chaveDoEnderecoDoCliente,
@@ -36,7 +37,7 @@ import {
 } from '@etiquetas/shared';
 import { Bloco, BotaoMapa, ErroLoja, Linha, Rotulo, Voltar, gravar, ler, pedir } from './comum';
 
-const MapaPino = lazy(() => import('./MapaPino'));
+const MapaPino = carregarTela(() => import('./MapaPino'));
 
 interface DadosCliente {
   nome: string;

@@ -154,6 +154,14 @@ test('Site: relatório, etiqueta de coleta e conversa na chamada', async ({ page
   page.on('pageerror', (x) => erros.push(x.message));
   page.on('console', (m) => m.type() === 'error' && erros.push(`${m.text()} @ ${m.location().url}`));
   await page.route('https://tile.openstreetmap.org/**', (r) => r.fulfill({ status: 200, contentType: 'image/png', body: Buffer.from(PNG.split(',')[1], 'base64') }));
+  // Como no Chrome novo: rolar a tela devolve uma promessa (já derrubou a página ao abrir a chamada).
+  await page.addInitScript(() => {
+    const original = Element.prototype.scrollIntoView;
+    Element.prototype.scrollIntoView = function (...a) {
+      original.apply(this, a);
+      return Promise.resolve() as unknown as void;
+    };
+  });
   await page.setViewportSize({ width: 1400, height: 1000 });
   await entrar(page, emp.adminEmail, emp.adminSenha);
   await page.getByRole('link', { name: 'Entregas' }).click();
