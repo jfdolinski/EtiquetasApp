@@ -1,5 +1,6 @@
 import { describe, expect, it } from 'vitest';
 import {
+  agendamentoDoPedido,
   destinoDoPedido,
   inicioDoPeriodo,
   minutosDoFuso,
@@ -57,6 +58,17 @@ describe('fechamento', () => {
 });
 
 describe('pedido → chamada', () => {
+  it('o agendado espera: coleta 30 min antes da faixa, no fuso; perto demais ou não agendado chama já', () => {
+    const agora = new Date('2026-12-03T12:00:00Z'); // 09:00 em São Paulo
+    const p = (data: string, inicio: string) => ({ modalidade: 'AGENDADA' as const, agendamento: { data, inicio, fim: '20:00' } });
+    expect(agendamentoDoPedido(p('2026-12-03', '16:00'), agora, -180)).toBe('2026-12-03T18:30:00.000Z');
+    expect(agendamentoDoPedido(p('2026-12-04', '00:00'), agora, -180)).toBe('2026-12-04T02:30:00.000Z');
+    expect(agendamentoDoPedido(p('2026-12-03', '09:40'), agora, -180)).toBeNull();
+    expect(agendamentoDoPedido(p('2026-12-02', '16:00'), agora, -180)).toBeNull();
+    expect(agendamentoDoPedido({ ...p('2026-12-03', '16:00'), modalidade: 'ENTREGA' }, agora, -180)).toBeNull();
+    expect(agendamentoDoPedido({ modalidade: 'AGENDADA', agendamento: null }, agora, -180)).toBeNull();
+  });
+
   it('só pedido com endereço e em andamento', () => {
     expect(pedidoPodeChamarEntregador({ modalidade: 'ENTREGA', situacao: 'PRONTO', endereco })).toBe(true);
     expect(pedidoPodeChamarEntregador({ modalidade: 'RETIRADA', situacao: 'PRONTO', endereco })).toBe(false);

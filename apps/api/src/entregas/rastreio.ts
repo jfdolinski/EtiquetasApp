@@ -4,6 +4,7 @@ import { randomBytes } from 'node:crypto';
 import {
   TEXTO_DEVOLVIDO_AO_CLIENTE,
   caminhoRastreio,
+  inicioDaDistribuicao,
   HORAS_RASTREIO_DEPOIS_DE_TERMINAR,
   mostraCodigoAoCliente,
   mostraPosicaoAoCliente,
@@ -49,6 +50,9 @@ export function caminhoDoRastreio(cifrado: string | null): string | null {
  * (primeiro nome, veículo, placa, foto), posição só no trecho até ele e o código de confirmação.
  * Some depois de `HORAS_RASTREIO_DEPOIS_DE_TERMINAR` da conclusão ou do cancelamento.
  */
+/** Chamada agendada cuja busca por entregador ainda não começou. */
+const esperandoHorario = (agendadaPara: Date | null) => !!agendadaPara && inicioDaDistribuicao(agendadaPara) > new Date();
+
 @Injectable()
 export class RastreioService {
   constructor(
@@ -92,7 +96,7 @@ export class RastreioService {
       numero: c.numero,
       tipo,
       situacao,
-      texto: devolvida ? TEXTO_DEVOLVIDO_AO_CLIENTE : (total > 1 ? textoDaParada(c.ordem, c.paradaAtual, situacao, entregue) : null) ?? textoParaCliente(tipo, situacao),
+      texto: devolvida ? TEXTO_DEVOLVIDO_AO_CLIENTE : (total > 1 ? textoDaParada(c.ordem, c.paradaAtual, situacao, entregue) : null) ?? textoParaCliente(tipo, situacao, esperandoHorario(c.agendadaPara)),
       empresa: c.empresa.nomeFantasia || c.empresa.razaoSocial,
       entregador: e && andamento ? { nome: primeiroNome(e.nome), veiculo: e.veiculo as TipoVeiculo, placa: e.placa, temFoto: e.documentos.length > 0 } : e && situacao === 'CONCLUIDA' ? { nome: primeiroNome(e.nome), veiculo: e.veiculo as TipoVeiculo, placa: null, temFoto: false } : null,
       pontoCliente: { lat: cliente.lat, lon: cliente.lon },
@@ -121,7 +125,7 @@ export class RastreioService {
     const c = await this.prisma.chamadaEntrega.findFirst({
       where: { pedidoId, situacao: { not: 'CANCELADA' }, rastreioCifrado: { not: null } },
       orderBy: { criadoEm: 'desc' },
-      select: { tipo: true, situacao: true, rastreioCifrado: true, devolucao: true, entregador: { select: { nome: true } } },
+      select: { tipo: true, situacao: true, rastreioCifrado: true, devolucao: true, agendadaPara: true, entregador: { select: { nome: true } } },
     });
     // Pedidos juntos: o pedido pode ser uma parada de outra chamada, com o link dela.
     const p = c ? null : await this.prisma.paradaExtraChamada.findFirst({
@@ -138,7 +142,7 @@ export class RastreioService {
     }
     const caminho = caminhoDoRastreio(c?.rastreioCifrado ?? null);
     if (!c || !caminho) return null;
-    return { caminho, texto: c.devolucao ? TEXTO_DEVOLVIDO_AO_CLIENTE : textoParaCliente(c.tipo as TipoChamada, c.situacao as SituacaoChamada), entregadorNome: c.entregador ? primeiroNome(c.entregador.nome) : null };
+    return { caminho, texto: c.devolucao ? TEXTO_DEVOLVIDO_AO_CLIENTE : textoParaCliente(c.tipo as TipoChamada, c.situacao as SituacaoChamada, esperandoHorario(c.agendadaPara)), entregadorNome: c.entregador ? primeiroNome(c.entregador.nome) : null };
   }
 }
 

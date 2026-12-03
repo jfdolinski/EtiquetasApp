@@ -524,6 +524,8 @@ ${logo ? `<meta property="og:image" content="${e(origem + logo)}">\n` : ''}<meta
     });
     if (count === 0) throw new ConflictException('A loja mudou a alteração enquanto você decidia. Confira de novo.');
     await this.auditoria.registrar({ empresaId: p.empresaId, usuarioId: null, acao: aceita ? 'pedido.proposta_aceita' : 'pedido.proposta_recusada', entidade: 'Pedido', entidadeId: p.id, detalhes: { numero: p.numero } });
+    // Entregas: nunca atrapalham a resposta.
+    if (aceita && (proposta.modalidade !== estado.modalidade || JSON.stringify(proposta.agendamento) !== JSON.stringify(estado.agendamento))) await this.chamadas.aoMudarEntregaDoPedido(p.empresaId, p.id).catch(() => undefined);
     return this.acompanhar(codigo);
   }
 

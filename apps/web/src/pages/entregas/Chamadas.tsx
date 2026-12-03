@@ -233,9 +233,10 @@ export function NovaChamadaModal({ config, mapa, aoFechar, aoCriar, rascunho, er
   const [observacao, setObservacao] = useState(juntos?.observacao ?? erp?.observacao ?? rascunho?.observacao ?? '');
   const primeira = useRef(true);
   const [distribuir, setDistribuir] = useState(config.direcionamento.automatico);
-  // Venda agendada no FarmaERP: a coleta já vem marcada (30 min antes do horário do cliente).
-  const [agendar, setAgendar] = useState(!!erp?.agendadaPara);
-  const [quando, setQuando] = useState(() => (erp?.agendadaPara ? paraCampoDataHora(erp.agendadaPara) : ''));
+  // Pedido agendado (do Flow ou do FarmaERP): a coleta já vem marcada, 30 min antes do horário do cliente.
+  const agendada = erp?.agendadaPara ?? rascunho?.agendadaPara ?? null;
+  const [agendar, setAgendar] = useState(!!agendada);
+  const [quando, setQuando] = useState(() => (agendada ? paraCampoDataHora(agendada) : ''));
 
   // Coleta e devolução: buscar no cliente e trazer para a empresa.
   useEffect(() => {

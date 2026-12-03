@@ -43,6 +43,8 @@ import {
   totalDaChamada,
   type APagarEntregador,
   type ContestacaoEmpresa,
+  agendamentoDoPedido,
+  type FaixaAgendamento,
   type EnderecoPedido,
   type ExtratoEntregador,
   type FechamentoResumo,
@@ -368,8 +370,8 @@ export class FechamentoService {
   // Pedido → chamada -----------------------------------------------------------------------------
 
   /** O destino já preenchido a partir do pedido: ponto do celular do cliente ou, sem ele, a busca do endereço. */
-  async rascunhoDoPedido(empresaId: string, pedidoId: string): Promise<RascunhoDoPedido> {
-    const p = await this.prisma.pedido.findFirst({ where: { id: pedidoId, empresaId }, select: { id: true, numero: true, situacao: true, modalidade: true, endereco: true, clienteNome: true, clienteTelefone: true, observacao: true, criadoEm: true, erpResultado: true, aceitoEm: true } });
+  async rascunhoDoPedido(empresaId: string, pedidoId: string, agora = new Date()): Promise<RascunhoDoPedido> {
+    const p = await this.prisma.pedido.findFirst({ where: { id: pedidoId, empresaId }, select: { id: true, numero: true, situacao: true, modalidade: true, agendamento: true, endereco: true, clienteNome: true, clienteTelefone: true, observacao: true, criadoEm: true, erpResultado: true, aceitoEm: true } });
     if (!p) throw new NotFoundException('Pedido não encontrado.');
     if (pedidoNoCaixaFarmaerp(await caixaFarmaerpDesde(this.prisma, empresaId), p)) throw new ConflictException(MENSAGEM_ENTREGA_NO_CAIXA);
     const endereco = p.endereco as unknown as EnderecoPedido | null;
@@ -388,7 +390,7 @@ export class FechamentoService {
       (await this.prisma.chamadaEntrega.findFirst({ where: { empresaId, pedidoId, situacao: { in: ['ABERTA', ...SITUACOES_EM_ANDAMENTO] } }, select: { id: true, numero: true } })) ??
       (await this.prisma.paradaExtraChamada.findFirst({ where: { pedidoId, chamada: { empresaId, situacao: { in: ['ABERTA', ...SITUACOES_EM_ANDAMENTO] } } }, select: { chamada: { select: { id: true, numero: true } } } }))?.chamada ??
       null;
-    return { pedidoId: p.id, numero: p.numero, destino, origemDoPonto, observacao: `Pedido nº ${p.numero}`, chamadaAtiva: ativa };
+    return { pedidoId: p.id, numero: p.numero, destino, origemDoPonto, observacao: `Pedido nº ${p.numero}`, chamadaAtiva: ativa, agendadaPara: agendamentoDoPedido({ modalidade: p.modalidade as ModalidadeEntrega, agendamento: p.agendamento as unknown as FaixaAgendamento | null }, agora, minutosDoFuso(agora, config().fusoHorario)) };
   }
 
   // Entregador ---------------------------------------------------------------------------------

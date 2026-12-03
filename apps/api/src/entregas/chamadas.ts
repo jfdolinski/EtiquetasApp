@@ -31,7 +31,10 @@ import {
   DIAS_MEDIA_AVALIACAO,
   type ColetaExtra,
   gerarCodigoColeta,
+  agendamentoDoPedido,
   inicioDaDistribuicao,
+  minutosDoFuso,
+  type FaixaAgendamento,
   normalizarCodigoColeta,
   problemaNoAgendamento,
   problemaNosVolumes,
@@ -282,6 +285,8 @@ const ehMaquina = (c: { tipo: string; serieEsperada: string | null }) => c.tipo 
 const terminou = (situacao: string) => situacao === 'CONCLUIDA' || situacao === 'CANCELADA';
 
 const evento = (texto: string, por: EventoChamada['por']): EventoChamada => ({ em: new Date().toISOString(), texto, por });
+
+const dataHora = (d: Date) => new Intl.DateTimeFormat('pt-BR', { timeZone: config().fusoHorario, day: '2-digit', month: '2-digit', hour: '2-digit', minute: '2-digit' }).format(d);
 
 @Injectable()
 export class ChamadasService implements OnApplicationBootstrap, OnModuleDestroy {
@@ -853,11 +858,35 @@ export class ChamadasService implements OnApplicationBootstrap, OnModuleDestroy 
       if (r.chamadaAtiva) return;
       if (r.origemDoPonto === 'NENHUM') return await anotar('Entregador não chamado: o endereço do cliente não foi achado no mapa. Chame pela tela do pedido.');
       const origem: ParadaChamada = { lat: cfg.base.lat, lon: cfg.base.lon, endereco: cfg.base.endereco || 'Loja', contato: '', telefone: '', instrucoes: '' };
-      const c = await this.criar(empresaId, { tipo: 'ENTREGA', origem, destino: r.destino, serieEsperada: null, observacao: r.observacao, distribuir: true, pedidoId } as NovaChamadaDto, autorId);
-      await anotar(`Entregador chamado automaticamente (chamada nº ${c.numero})`);
+      const c = await this.criar(empresaId, { tipo: 'ENTREGA', origem, destino: r.destino, serieEsperada: null, observacao: r.observacao, distribuir: true, pedidoId, agendadaPara: r.agendadaPara } as NovaChamadaDto, autorId);
+      const quando = r.agendadaPara ? inicioDaDistribuicao(r.agendadaPara) : null;
+      await anotar(quando && quando > new Date() ? `Chamada nº ${c.numero} aberta: a busca por entregador começa em ${dataHora(quando)}` : `Entregador chamado automaticamente (chamada nº ${c.numero})`);
     } catch (e) {
       this.log.warn(`Chamada automática do pedido ${pedidoId}: ${(e as Error).message}`);
       await anotar(`Entregador não chamado: ${(e as Error).message}`).catch(() => undefined);
+    }
+  }
+
+  /**
+   * O cliente aceitou outro horário ou outra forma de entrega: a chamada que ainda espera entregador
+   * acompanha (retirada cancela). Com entregador ou com outras paradas, a empresa decide.
+   */
+  async aoMudarEntregaDoPedido(empresaId: string, pedidoId: string): Promise<void> {
+    const p = await this.prisma.pedido.findFirst({ where: { id: pedidoId, empresaId }, select: { modalidade: true, agendamento: true } });
+    if (!p) return;
+    const agora = new Date();
+    const retirada = p.modalidade === 'RETIRADA';
+    const para = agendamentoDoPedido({ modalidade: p.modalidade as ModalidadeEntrega, agendamento: p.agendamento as unknown as FaixaAgendamento | null }, agora, minutosDoFuso(agora, config().fusoHorario));
+    const abertas = await this.prisma.chamadaEntrega.findMany({ where: { empresaId, pedidoId, situacao: 'ABERTA', paradas: { none: {} } }, select: { id: true, distribuicaoAtiva: true } });
+    for (const c of abertas) {
+      const { count } = await this.prisma.chamadaEntrega.updateMany({
+        where: { id: c.id, situacao: 'ABERTA' },
+        data: retirada ? { situacao: 'CANCELADA', canceladaEm: agora, distribuicaoAtiva: false, proximaTentativaEm: null } : { agendadaPara: para ? new Date(para) : null },
+      });
+      if (!count) continue;
+      await this.prisma.ofertaChamada.updateMany({ where: { chamadaId: c.id, resultado: 'PENDENTE' }, data: { resultado: 'CANCELADA', respondidaEm: agora } });
+      await this.registrar(c.id, evento(retirada ? 'Cancelada porque o cliente vai retirar o pedido.' : para ? `O cliente mudou o horário: coleta agendada para ${dataHora(new Date(para))}.` : 'O cliente mudou a entrega: a chamada não é mais agendada.', 'sistema'));
+      if (!retirada && c.distribuicaoAtiva) await this.direcionamento.ligar(empresaId, c.id, null);
     }
   }
 

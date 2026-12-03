@@ -2,7 +2,7 @@
 // avaliação e chamada a partir de um Pedido. O Flow só calcula e registra: o pagamento é feito
 // pela empresa, fora do sistema (Pix para a chave do entregador).
 
-import { textoEndereco, type EnderecoPedido, type ModalidadeEntrega, type SituacaoPedido } from './pedidos';
+import { textoEndereco, type EnderecoPedido, type FaixaAgendamento, type ModalidadeEntrega, type SituacaoPedido } from './pedidos';
 import type { ParadaChamada, TipoChamada } from './entregas-chamadas';
 import type { TipoVeiculo } from './entregas';
 import type { LancamentoEntrega } from './entregas-escala';
@@ -198,6 +198,21 @@ export interface RascunhoDoPedido {
   observacao: string;
   /** Chamada desse pedido ainda em andamento, se houver. */
   chamadaAtiva: { id: string; numero: number } | null;
+  /** Entrega agendada: a hora da coleta (ISO). Nulo = chamar já. */
+  agendadaPara: string | null;
+}
+
+/** A coleta do pedido agendado é 30 min antes do começo da faixa que o cliente escolheu. */
+export const MINUTOS_COLETA_ANTES_DA_FAIXA = 30;
+
+/**
+ * Para quando agendar a chamada do pedido (ISO). Nulo = chamar já: não é agendado ou a faixa está perto
+ * demais. A chamada exige 15 min; um a mais cobre a busca do endereço no mapa.
+ */
+export function agendamentoDoPedido(p: { modalidade: ModalidadeEntrega; agendamento: FaixaAgendamento | null }, agora: Date, minutosDoFuso: number): string | null {
+  if (p.modalidade !== 'AGENDADA' || !p.agendamento) return null;
+  const coleta = Date.parse(`${p.agendamento.data}T${p.agendamento.inicio}:00Z`) - (minutosDoFuso + MINUTOS_COLETA_ANTES_DA_FAIXA) * 60_000;
+  return coleta >= agora.getTime() + 16 * 60_000 ? new Date(Math.min(coleta, agora.getTime() + 30 * 86_400_000 - 60_000)).toISOString() : null;
 }
 
 /** Destino da chamada a partir do pedido (sem o ponto, que a API resolve). */

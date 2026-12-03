@@ -277,7 +277,7 @@ function Configuracao({ inicial, mapa, aoSalvar }: { inicial: ConfigEntregasEmpr
           <input type="checkbox" className="mt-0.5" checked={chamar} onChange={(e) => setChamar(e.target.checked)} />
           <span>
             Chamar entregador quando um pedido com entrega for aceito
-            <span className="block text-xs text-slate-500">A chamada já nasce na distribuição automática, com o endereço do cliente. Sem o ponto no mapa, o pedido fica com um aviso para chamar à mão.</span>
+            <span className="block text-xs text-slate-500">A chamada já nasce na distribuição automática, com o endereço do cliente. Pedido agendado espera: a busca começa 1 hora antes do horário do cliente. Sem o ponto no mapa, o pedido fica com um aviso para chamar à mão.</span>
           </span>
         </label>
         {salvar.error && <Alerta>{salvar.error.message}</Alerta>}

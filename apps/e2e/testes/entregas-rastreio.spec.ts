@@ -57,6 +57,45 @@ async function cenario() {
 
 const avancar = (ent: { token: string }, id: string, corpo: Record<string, unknown>) => pedir('POST', `/entregador/chamadas/${id}/avancar`, { token: ent.token, corpo });
 
+test('API: pedido agendado só procura entregador perto do horário, e acompanha a mudança de faixa', async () => {
+  test.setTimeout(90_000);
+  const { emp, t, D, loja } = await cenario();
+  const modalidades = { ENTREGA: { ativa: true, precoCentavos: 500 }, AGENDADA: { ativa: true, precoCentavos: 500 }, EXPRESSA: { ativa: false, precoCentavos: 0 }, RETIRADA: { ativa: true, precoCentavos: 0 } };
+  await sql(`UPDATE configuracoes_pedidos SET config = config || $2::jsonb WHERE empresa_id = $1`, [emp.id, JSON.stringify({ modalidades })]);
+  const pedido = await pedidoNovo(emp, loja, D);
+  const faixas = (await pedir('GET', `/pedidos/${pedido.id}`, { token: t })).j.faixas as { data: string; inicio: string; fim: string }[];
+  const longe = faixas[faixas.length - 1];
+  const antes = faixas[faixas.length - 3];
+  await sql(`UPDATE pedidos SET modalidade = 'AGENDADA', agendamento = $2 WHERE id = $1`, [pedido.id, JSON.stringify(longe)]);
+  const coleta = (f: { data: string; inicio: string }) => new Date(Date.parse(`${f.data}T${f.inicio}:00-03:00`) - 30 * 60_000).toISOString();
+
+  // Concluída a separação: a chamada nasce, mas nenhum entregador recebe oferta.
+  expect((await pedir('POST', `/pedidos/${pedido.id}/situacao`, { token: t, corpo: { situacao: 'EM_SEPARACAO' } })).status).toBeLessThan(300);
+  const ver = async () => (await pedir('GET', `/entregas/chamadas?pedidoId=${pedido.id}`, { token: t })).j[0];
+  let ch = await ver();
+  expect(ch).toMatchObject({ situacao: 'ABERTA', agendadaPara: coleta(longe), distribuicao: { ativa: true }, ofertaPendente: null });
+  const inicio = async () => (await sql<{ n: number }>(`SELECT extract(epoch FROM proxima_tentativa_em)::bigint::int AS n FROM chamadas_entrega WHERE id = $1`, [ch.id]))[0].n;
+  expect(await inicio()).toBe(Date.parse(coleta(longe)) / 1000 - 1800);
+  expect((await pedir('GET', `/loja/pedido/${pedido.codigo}`)).j.entrega.texto).toMatch(/^Entrega agendada/);
+
+  // O cliente aceita outra faixa: a mesma chamada muda de horário; depois, para agora.
+  const propor = async (modalidade: string, agendamento: unknown) => {
+    const r = await pedir('POST', `/pedidos/${pedido.id}/proposta`, { token: t, corpo: { itens: [{ codigo: '10', quantidade: 2 }], modalidade, taxaCentavos: 500, descontoCentavos: 0, agendamento, mensagem: '' } });
+    expect(r.status, JSON.stringify(r.j)).toBeLessThan(300);
+    expect((await pedir('POST', `/loja/pedido/${pedido.codigo}/resposta`, { corpo: { versao: r.j.proposta.versao, aceita: true } })).status).toBeLessThan(300);
+  };
+  await propor('AGENDADA', antes);
+  ch = await ver();
+  expect(ch).toMatchObject({ situacao: 'ABERTA', agendadaPara: coleta(antes), ofertaPendente: null });
+  expect(await inicio()).toBe(Date.parse(coleta(antes)) / 1000 - 1800);
+  await propor('ENTREGA', null);
+  ch = await ver();
+  expect(ch.agendadaPara).toBeNull();
+  expect(ch.ofertaPendente).not.toBeNull();
+  await propor('RETIRADA', null);
+  expect((await ver()).situacao).toBe('CANCELADA');
+});
+
 test('API: aceitar o pedido chama o entregador; rastreio, emergência, cancelamento e PDF', async () => {
   test.setTimeout(90_000);
   const { emp, t, C, D, nome, ent, loja } = await cenario();

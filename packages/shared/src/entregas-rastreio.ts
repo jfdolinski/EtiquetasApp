@@ -37,11 +37,11 @@ export function previsaoMinutos(de: Ponto, ate: Ponto, veiculo: TipoVeiculo): nu
 }
 
 /** Frase da situação para quem recebe (não para a empresa). */
-export function textoParaCliente(tipo: TipoChamada, situacao: SituacaoChamada): string {
+export function textoParaCliente(tipo: TipoChamada, situacao: SituacaoChamada, esperandoHorario = false): string {
   const entrega = tipo === 'ENTREGA';
   switch (situacao) {
     case 'ABERTA':
-      return 'Procurando um entregador';
+      return esperandoHorario ? 'Entrega agendada: o entregador é chamado perto do horário' : 'Procurando um entregador';
     case 'ACEITA':
       return entrega ? 'O entregador está indo buscar o seu pedido' : 'O entregador está a caminho';
     case 'NA_COLETA':

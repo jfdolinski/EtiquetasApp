@@ -34,7 +34,7 @@ Opcional por empresa. Abaixo dele, o botão de enviar fica bloqueado com "Faltam
 Cada uma ligada ou não pela empresa, com preço próprio:
 
 - **Entrega**
-- **Entrega agendada**: o cliente escolhe dia e faixa de horário, dentro do horário de funcionamento.
+- **Entrega agendada**: o cliente escolhe dia e faixa de horário, dentro do horário de funcionamento. A chamada do entregador fica agendada: coleta 30 min antes da faixa e busca começando 30 min antes da coleta; perto demais, chama já. Se o cliente aceitar outra faixa, a chamada que ainda espera entregador acompanha (retirada cancela).
 - **Entrega expressa**: só com a loja aberta.
 - **Retirar no local**: sem endereço do cliente; mostra o endereço da loja.
 
