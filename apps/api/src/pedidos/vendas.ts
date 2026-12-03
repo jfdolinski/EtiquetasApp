@@ -42,6 +42,7 @@ import {
   type CotacaoEntrega,
   pedidoNoCaixaFarmaerp,
 } from '@etiquetas/shared';
+import { resumoDaSeparacao, SELECAO_SEPARACAO } from './separacao-resumo';
 import { EmpresaAtual, PermitidoNoApp, RequerPermissao, UsuarioAtual } from '../auth/decorators';
 import type { UsuarioRequisicao } from '../auth/usuario-requisicao';
 import { AuditoriaService } from '../auditoria/auditoria.service';
@@ -257,7 +258,7 @@ export class VendasService {
       where: { empresaId, vendedorId: usuarioId },
       orderBy: { criadoEm: 'desc' },
       take: LIMITE_MINHAS,
-      select: { id: true, numero: true, situacao: true, criadoEm: true, clienteNome: true, modalidade: true, agendamento: true, totalCentavos: true, itens: true, propostaEm: true, erpResultado: true, aceitoEm: true, vendedor: { select: { nome: true } } },
+      select: { id: true, numero: true, situacao: true, criadoEm: true, clienteNome: true, modalidade: true, agendamento: true, totalCentavos: true, itens: true, propostaEm: true, erpResultado: true, aceitoEm: true, vendedor: { select: { nome: true } }, ...SELECAO_SEPARACAO },
     });
     return lista.map((p) => ({
       id: p.id,
@@ -272,6 +273,7 @@ export class VendasService {
       aguardandoCliente: !!p.propostaEm,
       vendedorNome: p.vendedor?.nome ?? null,
       noCaixa: pedidoNoCaixaFarmaerp(desde, p),
+      ...resumoDaSeparacao(p, usuarioId),
     }));
   }
 }

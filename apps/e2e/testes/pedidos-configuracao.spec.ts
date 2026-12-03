@@ -91,6 +91,10 @@ test('configura pela tela: colunas sugeridas, entrega, mínimo, horário, link e
   await expect(page.getByLabel('Sexta, período 1, início')).toHaveValue('08:00');
   await expect(page.getByLabel('Sábado, período 1, início')).toHaveCount(0);
 
+  await page.getByLabel('A separar (minutos)').fill('0');
+  await expect(page.getByText(/A separar: o tempo vai de 1 a 1440 minutos/)).toBeVisible();
+  await page.getByLabel('A separar (minutos)').fill('15');
+  await page.getByLabel('Só concluir com todos os produtos conferidos').check();
   await page.getByLabel('Receber pedidos pelo link').check();
   await page.getByLabel('Mensagem de boas-vindas').fill('Pedidos até as 17h saem no mesmo dia');
   await page.getByRole('button', { name: 'Salvar' }).click();
@@ -104,6 +108,7 @@ test('configura pela tela: colunas sugeridas, entrega, mínimo, horário, link e
   const [guardado] = await sql(`SELECT c.ativo, c.config, c.responsavel_id, e.horario_funcionamento FROM configuracoes_pedidos c JOIN empresas e ON e.id = c.empresa_id WHERE c.empresa_id = $1`, [e.id]);
   expect(guardado.ativo).toBe(true);
   expect(guardado.config.pedidoMinimoCentavos).toBe(3000);
+  expect(guardado.config.separacao).toEqual({ exigirConferencia: true, prazos: { A_SEPARAR: 15, SEPARANDO: null, AGUARDANDO_CLIENTE: null, PRONTO: null, SAIU: null } });
   expect(guardado.config.modalidades.ENTREGA).toEqual({ ativa: true, precoCentavos: 500 });
   expect(guardado.horario_funcionamento[5]).toEqual([{ inicio: '08:00', fim: '18:00' }]);
   expect(guardado.horario_funcionamento[6]).toEqual([]);

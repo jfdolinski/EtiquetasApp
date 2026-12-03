@@ -89,3 +89,17 @@ Painel e aplicativo marcam "Venda de Fulano", e a busca do painel acha pelo nome
 2. **Página do cliente**: catálogo público, carrinho, finalização com CEP e limite, acompanhamento com aceitar/recusar.
 3. **Painel de pedidos**: lista, detalhe, situações, propostas, WhatsApp, folha de lançamento, "Código no ERP" em Usuários, notificação de pedido novo, faxina dos dados pessoais.
 4. **Aplicativo** (depois): painel no celular, push.
+
+## Separação, tempos e auditoria
+
+A aba Pedidos é a tela de separação. O caminho do pedido:
+
+1. **A separar:** chegou e ninguém pegou.
+2. **Em separação:** alguém clicou em "Começar a separar". Só essa pessoa confere; outra pode "Assumir", e fica registrado.
+3. **Aguardando o cliente:** a loja mudou alguma coisa e espera a resposta no link de acompanhamento. Depois da resposta, volta para a separação.
+4. **Pronto:** "Concluir separação" aceita o pedido. É aqui que ele segue para o FarmaERP e, se estiver ligado, chama o entregador.
+5. **A caminho ou para retirar**, até concluir.
+
+O tempo de cada fase e tudo o que muda no pedido são gravados pelo próprio banco, venha a mudança do site, do app, do link, do entregador ou do FarmaERP. Em Pedidos › Configuração › Separação e tempos, cada empresa define o limite em minutos de cada fase (vazio = sem limite) e se a conferência de todos os produtos é obrigatória. Pedidos de antes desta versão não têm tempo da fase em que já estavam.
+
+O aplicativo de celular ainda não tem a conferência: com ela obrigatória, o pedido só é aceito pelo site.

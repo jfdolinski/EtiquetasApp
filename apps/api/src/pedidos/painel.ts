@@ -41,7 +41,12 @@ import {
   pedidoNoCaixaFarmaerp,
   MENSAGEM_ALTERACAO_DEPOIS_DE_DESCER,
   clienteFarmaerpGuardado,
+  progressoConferencia,
+  separacaoVigente,
+  type Conferencia,
+  type ConfigSeparacao,
 } from '@etiquetas/shared';
+import { resumoDaSeparacao, SELECAO_SEPARACAO } from './separacao-resumo';
 import { caixaFarmaerpDesde, pedidosDescemDesde } from '../farmaerp/caixa';
 import { EmpresaAtual, PermitidoNoApp, RequerPermissao, UsuarioAtual } from '../auth/decorators';
 import type { UsuarioRequisicao } from '../auth/usuario-requisicao';
@@ -119,7 +124,6 @@ const SELECAO = {
   codigoCifrado: true,
   proposta: true,
   propostaEm: true,
-  respostaProposta: true,
   motivoCancelamento: true,
   erpOrcamento: true,
   erpResultado: true,
@@ -131,6 +135,8 @@ const SELECAO = {
   aceitoEm: true,
   aceitoPor: { select: { nome: true, codigoErp: true } },
   vendedor: { select: { nome: true } },
+  conferencia: true,
+  ...SELECAO_SEPARACAO,
 } satisfies Prisma.PedidoSelect;
 
 class RespostaItemDto {
@@ -166,7 +172,7 @@ export class PainelPedidosService {
     private readonly chamadas: ChamadasService,
   ) {}
 
-  async listar(empresaId: string, f: FiltroPedidos): Promise<PedidoResumo[]> {
+  async listar(empresaId: string, f: FiltroPedidos, usuarioId: string): Promise<PedidoResumo[]> {
     const where: Prisma.PedidoWhereInput = { empresaId };
     if (f.situacao === 'ABERTOS') where.situacao = { notIn: ['CONCLUIDO', 'CANCELADO'] };
     else if (f.situacao && (SITUACOES_PEDIDO as readonly string[]).includes(f.situacao)) where.situacao = f.situacao;
@@ -183,7 +189,7 @@ export class PainelPedidosService {
       where,
       orderBy: { criadoEm: 'desc' },
       take: LIMITE_LISTA,
-      select: { id: true, numero: true, situacao: true, criadoEm: true, clienteNome: true, modalidade: true, agendamento: true, totalCentavos: true, itens: true, propostaEm: true, erpResultado: true, aceitoEm: true, vendedor: { select: { nome: true } } },
+      select: { id: true, numero: true, situacao: true, criadoEm: true, clienteNome: true, modalidade: true, agendamento: true, totalCentavos: true, itens: true, propostaEm: true, erpResultado: true, aceitoEm: true, vendedor: { select: { nome: true } }, ...SELECAO_SEPARACAO },
     });
     return lista.map((p) => ({
       id: p.id,
@@ -198,6 +204,7 @@ export class PainelPedidosService {
       aguardandoCliente: !!p.propostaEm,
       vendedorNome: p.vendedor?.nome ?? null,
       noCaixa: pedidoNoCaixaFarmaerp(desde, p),
+      ...resumoDaSeparacao(p, usuarioId),
     }));
   }
 
@@ -223,7 +230,7 @@ export class PainelPedidosService {
     return faixasDeAgendamento((e?.horarioFuncionamento as HorarioFuncionamento | null) ?? horarioVazio(), agoraNoFuso(agora, fuso).data, horaLocal(agora, fuso), cfg.agendamento);
   }
 
-  async obter(empresaId: string, id: string): Promise<PedidoCompleto> {
+  async obter(empresaId: string, id: string, usuarioId: string): Promise<PedidoCompleto> {
     const p = await this.ler(empresaId, id);
     const itens = p.itens as unknown as ItemConferido[];
     const estado = estadoDe(p);
@@ -251,6 +258,9 @@ export class PainelPedidosService {
       aceitoPorNome: p.aceitoPor?.nome ?? null,
       vendedorNome: p.vendedor?.nome ?? null,
       noCaixa: pedidoNoCaixaFarmaerp(await caixaFarmaerpDesde(this.prisma, empresaId), p),
+      ...resumoDaSeparacao(p, usuarioId),
+      conferencia: (p.conferencia as Conferencia | null) ?? {},
+      exigirConferencia: (await this.separacaoDaEmpresa(empresaId)).exigirConferencia,
       enviadoAoFarmaerp: pedidoDesceuFarmaerp(await pedidosDescemDesde(this.prisma, empresaId), p),
       aguardandoCliente: !!proposta,
       proposta: proposta ? { ...proposta, versao: p.propostaEm!.toISOString(), diferencas: diferencasDaPropostaPedido(estado, proposta), totais: totaisDaProposta(estado, proposta) } : null,
@@ -262,6 +272,11 @@ export class PainelPedidosService {
       historico: (p.historico as unknown as EventoPedido[]) ?? [],
       faixas: situacaoFinal(p.situacao as SituacaoPedido) ? [] : await this.faixas(empresaId),
     };
+  }
+
+  private async separacaoDaEmpresa(empresaId: string): Promise<ConfigSeparacao> {
+    const c = await this.prisma.configuracaoPedidos.findUnique({ where: { empresaId }, select: { config: true } });
+    return separacaoVigente((c?.config as unknown as ConfigPedidos | null)?.separacao);
   }
 
   private async nomeDe(usuarioId: string): Promise<string | null> {
@@ -280,10 +295,15 @@ export class PainelPedidosService {
     const de = p.situacao as SituacaoPedido;
     if (!podeMudarSituacao(de, dto.situacao)) throw new BadRequestException(situacaoFinal(de) ? 'Este pedido já terminou.' : 'Não dá para pular etapas.');
     if (dto.situacao !== 'CANCELADO' && p.propostaEm) throw new BadRequestException('Há uma alteração esperando o cliente: espere a resposta ou desista dela.');
+    const conferido = progressoConferencia(p.itens as unknown as ItemConferido[], p.conferencia as Conferencia | null);
+    if (dto.situacao === 'EM_SEPARACAO') {
+      if (p.separadorId && p.separadorId !== usuario.id) throw new ConflictException(`${p.separador?.nome ?? 'Outra pessoa'} está separando este pedido.`);
+      if (!conferido.completa && (await this.separacaoDaEmpresa(empresaId)).exigirConferencia) throw new BadRequestException(`Confira todos os produtos na tela de separação do site antes de concluir (${conferido.conferidas} de ${conferido.total}).`);
+    }
     const nome = await this.nomeDe(usuario.id);
     const modalidade = p.modalidade as ModalidadeEntrega;
     const motivo = dto.situacao === 'CANCELADO' ? dto.motivo?.trim() || null : null;
-    const texto = dto.situacao === 'CANCELADO' ? `Cancelado${motivo ? `: ${motivo}` : ''}` : rotuloSituacaoPedido(dto.situacao, modalidade);
+    const texto = dto.situacao === 'CANCELADO' ? `Cancelado${motivo ? `: ${motivo}` : ''}` : dto.situacao === 'EM_SEPARACAO' && p.separadorId ? `Separação concluída e pedido aceito (${conferido.conferidas} de ${conferido.total} conferidos)` : rotuloSituacaoPedido(dto.situacao, modalidade);
     await this.gravar(p, empresaId, {
       situacao: dto.situacao,
       ...(dto.situacao === 'EM_SEPARACAO' ? { aceitoPorId: usuario.id, aceitoEm: new Date() } : {}),
@@ -294,7 +314,7 @@ export class PainelPedidosService {
     // Entregas: nunca atrapalham a mudança do pedido.
     if (dto.situacao === 'EM_SEPARACAO' && modalidade !== 'RETIRADA') await this.chamadas.chamarParaPedido(empresaId, id, usuario.id).catch(() => undefined);
     if (dto.situacao === 'CANCELADO') await this.chamadas.aoCancelarPedido(empresaId, id).catch(() => undefined);
-    return this.obter(empresaId, id);
+    return this.obter(empresaId, id, usuario.id);
   }
 
   async propor(empresaId: string, id: string, dto: PropostaDto, usuario: UsuarioRequisicao): Promise<PedidoCompleto> {
@@ -321,7 +341,7 @@ export class PainelPedidosService {
       historico: [...((p.historico as unknown as EventoPedido[]) ?? []), evento(`Alteração enviada ao cliente: ${diferencasDaPropostaPedido(estado, proposta).join('; ')}`, nome)] as unknown as Prisma.InputJsonValue,
     });
     await this.auditoria.registrar({ empresaId, usuarioId: usuario.id, acao: 'pedido.propor', entidade: 'Pedido', entidadeId: id, detalhes: { numero: p.numero, mudancas: diferencasDaPropostaPedido(estado, proposta) } });
-    return this.obter(empresaId, id);
+    return this.obter(empresaId, id, usuario.id);
   }
 
   /** Resposta da loja à observação do cliente sobre um produto. Vazia apaga. Aparece no acompanhamento. */
@@ -333,7 +353,7 @@ export class PainelPedidosService {
     const item = itens.find((i) => i.codigo === dto.codigo);
     if (!item) throw new BadRequestException('Este produto não está no pedido.');
     const resposta = observacaoLimpa(dto.resposta);
-    if ((item.resposta ?? undefined) === resposta) return this.obter(empresaId, id);
+    if ((item.resposta ?? undefined) === resposta) return this.obter(empresaId, id, usuario.id);
     const novos = itens.map((i) => {
       if (i.codigo !== dto.codigo) return i;
       const { resposta: _antiga, ...resto } = i;
@@ -345,7 +365,7 @@ export class PainelPedidosService {
       historico: [...((p.historico as unknown as EventoPedido[]) ?? []), evento(resposta ? `Resposta sobre ${item.nome}: ${resposta}` : `Resposta sobre ${item.nome} apagada`, nome)] as unknown as Prisma.InputJsonValue,
     });
     await this.auditoria.registrar({ empresaId, usuarioId: usuario.id, acao: 'pedido.responder_item', entidade: 'Pedido', entidadeId: id, detalhes: { numero: p.numero, codigo: item.codigo } });
-    return this.obter(empresaId, id);
+    return this.obter(empresaId, id, usuario.id);
   }
 
   async desistirDaProposta(empresaId: string, id: string, usuario: UsuarioRequisicao): Promise<PedidoCompleto> {
@@ -359,7 +379,7 @@ export class PainelPedidosService {
       historico: [...((p.historico as unknown as EventoPedido[]) ?? []), evento('A loja desistiu da alteração', nome)] as unknown as Prisma.InputJsonValue,
     });
     await this.auditoria.registrar({ empresaId, usuarioId: usuario.id, acao: 'pedido.desistir_proposta', entidade: 'Pedido', entidadeId: id, detalhes: { numero: p.numero } });
-    return this.obter(empresaId, id);
+    return this.obter(empresaId, id, usuario.id);
   }
 
   /** A folha de quem aceitou o pedido: é o código dele que o ERP precisa receber. */
@@ -437,15 +457,15 @@ export class PainelPedidosController {
   @Get()
   @PermitidoNoApp()
   @RequerPermissao('pedido.ver')
-  listar(@EmpresaAtual() empresaId: string, @Query('situacao') situacao?: string, @Query('de') de?: string, @Query('ate') ate?: string, @Query('busca') busca?: string) {
-    return this.painel.listar(empresaId, { situacao: situacao as FiltroPedidos['situacao'], de, ate, busca: busca?.slice(0, 80) });
+  listar(@EmpresaAtual() empresaId: string, @UsuarioAtual() u: UsuarioRequisicao, @Query('situacao') situacao?: string, @Query('de') de?: string, @Query('ate') ate?: string, @Query('busca') busca?: string) {
+    return this.painel.listar(empresaId, { situacao: situacao as FiltroPedidos['situacao'], de, ate, busca: busca?.slice(0, 80) }, u.id);
   }
 
   @Get(':id')
   @PermitidoNoApp()
   @RequerPermissao('pedido.ver')
-  obter(@EmpresaAtual() empresaId: string, @Param('id', ParseUUIDPipe) id: string) {
-    return this.painel.obter(empresaId, id);
+  obter(@EmpresaAtual() empresaId: string, @Param('id', ParseUUIDPipe) id: string, @UsuarioAtual() u: UsuarioRequisicao) {
+    return this.painel.obter(empresaId, id, u.id);
   }
 
   @Post(':id/situacao')

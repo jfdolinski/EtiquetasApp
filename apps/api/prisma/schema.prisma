@@ -138,6 +138,7 @@ model Usuario {
   chamadosSuporte         ChamadoSuporte[]
   configuracoesPedidosErp ConfiguracaoPedidosErp[]
   pedidosAceitos          Pedido[]                 @relation("PedidosAceitos")
+  pedidosSeparados        Pedido[]                 @relation("PedidosSeparados")
   pedidosVendidos         Pedido[]                 @relation("PedidosVendidos")
 
   @@index([empresaId])
@@ -1283,9 +1284,18 @@ model Pedido {
   criadoEm           DateTime         @default(now()) @map("criado_em")
   atualizadoEm       DateTime         @updatedAt @map("atualizado_em")
 
-  empresa    Empresa     @relation(fields: [empresaId], references: [id], onDelete: Cascade)
-  aceitoPor  Usuario?    @relation("PedidosAceitos", fields: [aceitoPorId], references: [id], onDelete: SetNull)
-  vendedor   Usuario?    @relation("PedidosVendidos", fields: [vendedorId], references: [id], onDelete: SetNull)
+  /// Quem está separando (com o pedido ainda NOVO) e desde quando.
+  separadorId String?   @map("separador_id") @db.Uuid
+  separacaoEm DateTime? @map("separacao_em")
+  /// Conferencia: unidades conferidas por código.
+  conferencia Json?
+
+  fases      FasePedido[]
+  auditoria  AuditoriaPedido[]
+  separador  Usuario?          @relation("PedidosSeparados", fields: [separadorId], references: [id], onDelete: SetNull)
+  empresa    Empresa           @relation(fields: [empresaId], references: [id], onDelete: Cascade)
+  aceitoPor  Usuario?          @relation("PedidosAceitos", fields: [aceitoPorId], references: [id], onDelete: SetNull)
+  vendedor   Usuario?          @relation("PedidosVendidos", fields: [vendedorId], references: [id], onDelete: SetNull)
   notaFiscal NotaFiscal?
 
   @@unique([empresaId, numero])
@@ -1294,6 +1304,41 @@ model Pedido {
   @@index([empresaId, origemHash, criadoEm])
   @@index([vendedorId, criadoEm])
   @@map("pedidos")
+}
+
+/// Tempo de cada fase do pedido, gravado pelo gatilho `pedidos_registrar` do banco.
+model FasePedido {
+  id           String    @id @default(dbgenerated("gen_random_uuid()")) @db.Uuid
+  empresaId    String    @map("empresa_id") @db.Uuid
+  pedidoId     String    @map("pedido_id") @db.Uuid
+  fase         String
+  inicio       DateTime
+  fim          DateTime?
+  /// O limite que valia quando a fase começou.
+  prazoMinutos Int?      @map("prazo_minutos")
+  pedido       Pedido    @relation(fields: [pedidoId], references: [id], onDelete: Cascade)
+
+  @@index([pedidoId, inicio])
+  @@index([empresaId])
+  @@map("fases_pedido")
+}
+
+/// Auditoria de um pedido, gravada pelo gatilho `pedidos_registrar` e pela conferência. Só cresce.
+model AuditoriaPedido {
+  id        String   @id @default(dbgenerated("gen_random_uuid()")) @db.Uuid
+  empresaId String   @map("empresa_id") @db.Uuid
+  pedidoId  String   @map("pedido_id") @db.Uuid
+  ordem     BigInt   @default(autoincrement())
+  em        DateTime
+  tipo      String
+  texto     String
+  por       String?
+  campos    Json?
+  pedido    Pedido   @relation(fields: [pedidoId], references: [id], onDelete: Cascade)
+
+  @@index([pedidoId, ordem])
+  @@index([empresaId])
+  @@map("auditoria_pedido")
 }
 
 // Entregas (docs/ENTREGAS.md) -------------------------------------------------------------
@@ -1834,36 +1879,36 @@ model ConfiguracaoPedidosErp {
 
 /// Pedido lido do ERP: um por número, por empresa (nunca duas chamadas para o mesmo pedido).
 model PedidoErpEntrega {
-  id            String    @id @default(uuid()) @db.Uuid
-  empresaId     String    @map("empresa_id") @db.Uuid
-  codigo        String
+  id               String    @id @default(uuid()) @db.Uuid
+  empresaId        String    @map("empresa_id") @db.Uuid
+  codigo           String
   /// PedidoErp (shared) como veio na primeira leitura.
-  dados         Json
+  dados            Json
   /// CHAMADA, PENDENTE ou IGNORADO.
-  situacao      String
-  mensagem      String?
-  chamadaId     String?   @map("chamada_id") @db.Uuid
+  situacao         String
+  mensagem         String?
+  chamadaId        String?   @map("chamada_id") @db.Uuid
   /// CONSULTA (lida pela consulta do ERP) ou FARMAERP (mandada pela API /erp/v1).
-  origem        String    @default("CONSULTA")
+  origem           String    @default("CONSULTA")
   /// FarmaERP: o id (uuid) da entrega lá; a mesma entrega nunca entra duas vezes.
-  externoId     String?   @map("externo_id")
+  externoId        String?   @map("externo_id")
   /// FarmaERP: endereço procurado no mapa e chamada automática feitos (ou tentados) em segundo plano.
-  preparadoEm   DateTime? @map("preparado_em")
+  preparadoEm      DateTime? @map("preparado_em")
   /// FarmaERP: a venda foi cancelada lá.
-  canceladoEm   DateTime? @map("cancelado_em")
+  canceladoEm      DateTime? @map("cancelado_em")
   /// FarmaERP: último status mandado pelo webhook (delivery.status).
-  webhookEstado String?   @map("webhook_estado")
+  webhookEstado    String?   @map("webhook_estado")
   /// FarmaERP: por que a entrega parou antes da chamada (PROBLEMAS_ENTREGA_FARMAERP) e o motivo do Flow.
-  problema        String?
-  problemaDetalhe String?   @map("problema_detalhe")
+  problema         String?
+  problemaDetalhe  String?   @map("problema_detalhe")
   /// FarmaERP: último problema avisado (delivery.problem); "-" = avisado que acabou; "X*" = corrigido depois do aviso X.
-  problemaAvisado String?   @map("problema_avisado")
+  problemaAvisado  String?   @map("problema_avisado")
   /// FarmaERP (versão 2, POST .../status): a nota da venda foi autorizada; a entrega pode sair.
   notaAutorizadaEm DateTime? @map("nota_autorizada_em")
   /// FarmaERP (versão 2): o caixa recebeu o retorno do entregador e baixou a entrega.
-  baixadaEm     DateTime? @map("baixada_em")
-  criadoEm      DateTime  @default(now()) @map("criado_em")
-  atualizadoEm  DateTime  @updatedAt @map("atualizado_em")
+  baixadaEm        DateTime? @map("baixada_em")
+  criadoEm         DateTime  @default(now()) @map("criado_em")
+  atualizadoEm     DateTime  @updatedAt @map("atualizado_em")
 
   empresa Empresa @relation(fields: [empresaId], references: [id], onDelete: Cascade)
 
@@ -2220,24 +2265,24 @@ model NotaFiscal {
 
 /// Integração com o FarmaERP (docs/FARMAERP.md): uma por empresa (a filial de lá).
 model IntegracaoFarmaerp {
-  id               String    @id @default(uuid()) @db.Uuid
-  empresaId        String    @unique @map("empresa_id") @db.Uuid
+  id                    String    @id @default(uuid()) @db.Uuid
+  empresaId             String    @unique @map("empresa_id") @db.Uuid
   /// SHA-256 da chave, para achar a empresa.
-  chaveHash        String?   @unique @map("chave_hash")
+  chaveHash             String?   @unique @map("chave_hash")
   /// A mesma chave cifrada (cifrar): exceção à regra "só hash", porque ela assina o webhook.
-  chaveCifrada     String?   @map("chave_cifrada")
-  prefixo          String?
-  chaveEm          DateTime? @map("chave_em")
-  filialId         String?   @map("filial_id")
-  apiUrl           String?   @map("api_url")
-  chamarAutomatico Boolean   @default(true) @map("chamar_automatico")
+  chaveCifrada          String?   @map("chave_cifrada")
+  prefixo               String?
+  chaveEm               DateTime? @map("chave_em")
+  filialId              String?   @map("filial_id")
+  apiUrl                String?   @map("api_url")
+  chamarAutomatico      Boolean   @default(true) @map("chamar_automatico")
   /// Pedidos criados a partir daqui descem para o FarmaERP.
-  pedidosDesde     DateTime? @map("pedidos_desde")
+  pedidosDesde          DateTime? @map("pedidos_desde")
   /// Primeira vez que o caixa mandou o andamento de um pedido: daí em diante a loja só acompanha.
   pedidosAndamentoDesde DateTime? @map("pedidos_andamento_desde")
-  proximoNumero    Int       @default(1) @map("proximo_numero")
-  criadoEm         DateTime  @default(now()) @map("criado_em")
-  atualizadoEm     DateTime  @updatedAt @map("atualizado_em")
+  proximoNumero         Int       @default(1) @map("proximo_numero")
+  criadoEm              DateTime  @default(now()) @map("criado_em")
+  atualizadoEm          DateTime  @updatedAt @map("atualizado_em")
 
   empresa Empresa         @relation(fields: [empresaId], references: [id], onDelete: Cascade)
   envios  EnvioFarmaerp[]

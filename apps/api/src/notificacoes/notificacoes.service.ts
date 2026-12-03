@@ -289,10 +289,10 @@ export class NotificacoesService implements OnApplicationBootstrap, OnModuleDest
           }));
       }
       case 'pedido_novo': {
-        // O problema é o pedido sem ninguém aceitar: some sozinho quando alguém aceita ou cancela.
+        // O problema é o pedido sem ninguém pegar: some sozinho quando alguém começa a separar, propõe alteração, aceita ou cancela.
         // Pedido que já desceu para o caixa do FarmaERP fica de fora: a loja não tem o que fazer aqui.
         const caixa = foraDoCaixa(await caixaFarmaerpDesde(this.prisma, empresaId));
-        const pedidos = await this.prisma.pedido.findMany({ where: { empresaId, situacao: 'NOVO', criadoEm: { lte: atras(regra.limite * 60_000) }, ...caixa }, orderBy: { criadoEm: 'asc' }, take: 50, select: { id: true, numero: true, clienteNome: true, totalCentavos: true, criadoEm: true } });
+        const pedidos = await this.prisma.pedido.findMany({ where: { empresaId, situacao: 'NOVO', separadorId: null, propostaEm: null, criadoEm: { lte: atras(regra.limite * 60_000) }, ...caixa }, orderBy: { criadoEm: 'asc' }, take: 50, select: { id: true, numero: true, clienteNome: true, totalCentavos: true, criadoEm: true } });
         return pedidos.map((p) => ({
           chave: `pedido:${p.id}`,
           titulo: `Pedido nº ${p.numero}`,

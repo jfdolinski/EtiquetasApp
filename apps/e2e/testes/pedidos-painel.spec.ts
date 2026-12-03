@@ -178,7 +178,10 @@ test('pela tela: aceitar, ver a folha, propor alteração e o cliente aceitar no
   await detalhe.getByLabel('Responder sobre Arroz Tipo 1 5kg').fill('Escolhemos os mais inteiros.');
   await detalhe.getByRole('button', { name: 'Responder' }).click();
   await expect(detalhe.getByTestId('observacao-item')).toContainText('Loja: Escolhemos os mais inteiros.');
-  await detalhe.getByRole('button', { name: 'Aceitar pedido' }).click();
+  await detalhe.getByRole('button', { name: 'Começar a separar' }).click();
+  await expect(detalhe.getByTestId('com-quem')).toContainText('com você');
+  page.once('dialog', (x) => void x.accept());
+  await detalhe.getByRole('button', { name: 'Concluir separação' }).click();
   await expect(detalhe.getByRole('button', { name: 'Saiu para entrega' })).toBeVisible();
 
   await detalhe.getByRole('button', { name: 'Folha de lançamento' }).click();

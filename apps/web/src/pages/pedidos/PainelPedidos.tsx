@@ -25,7 +25,9 @@ import {
   totaisDaProposta,
   type BlocoFolha,
   type EstadoPedido,
-  type FiltroPedidos,
+  progressoConferencia,
+  ROTULO_FASE,
+  type FasePedido,
   type ModalidadeEntrega,
   type PedidoCompleto,
   type PedidoResumo,
@@ -36,6 +38,9 @@ import {
 import { ROTULO_RESULTADO_ACK, type ResultadoAck } from '@etiquetas/shared';
 import { api } from '../../api';
 import { useAuth } from '../../auth';
+import { AuditoriaPedido } from './AuditoriaPedido';
+import { Cronometro } from './Cronometro';
+import { Separacao } from './Separacao';
 import { EntregaDoPedido } from './EntregaDoPedido';
 import { NotaDoPedido } from './NotaDoPedido';
 import { Alerta, Botao, Campo, Modal, Selecao, Selo, formatarData } from '../../components/ui';
@@ -48,69 +53,131 @@ const COR_SITUACAO: Record<SituacaoPedido, 'verde' | 'amarelo' | 'vermelho' | 'c
   CANCELADO: 'vermelho',
 };
 
-const FILTROS: { valor: NonNullable<FiltroPedidos['situacao']> | ''; rotulo: string }[] = [
+type Chip = FasePedido | 'RECUSOU' | 'ABERTOS' | 'CONCLUIDO' | 'CANCELADO' | 'TODOS';
+
+/** Os de fase filtram os pedidos em aberto já lidos; os outros leem de novo. */
+const CHIPS: { valor: Chip; rotulo: string }[] = [
   { valor: 'ABERTOS', rotulo: 'Em aberto' },
-  { valor: 'NOVO', rotulo: 'Novos' },
-  { valor: 'EM_SEPARACAO', rotulo: 'Em separação' },
-  { valor: 'PRONTO', rotulo: 'Prontos ou a caminho' },
+  { valor: 'A_SEPARAR', rotulo: ROTULO_FASE.A_SEPARAR.titulo },
+  { valor: 'SEPARANDO', rotulo: ROTULO_FASE.SEPARANDO.titulo },
+  { valor: 'AGUARDANDO_CLIENTE', rotulo: ROTULO_FASE.AGUARDANDO_CLIENTE.titulo },
+  { valor: 'RECUSOU', rotulo: 'Cliente recusou' },
+  { valor: 'PRONTO', rotulo: ROTULO_FASE.PRONTO.titulo },
+  { valor: 'SAIU', rotulo: ROTULO_FASE.SAIU.titulo },
   { valor: 'CONCLUIDO', rotulo: 'Concluídos' },
   { valor: 'CANCELADO', rotulo: 'Cancelados' },
-  { valor: '', rotulo: 'Todos' },
+  { valor: 'TODOS', rotulo: 'Todos' },
 ];
+
+const COR_FASE: Record<FasePedido, 'verde' | 'amarelo' | 'cinza'> = { A_SEPARAR: 'amarelo', SEPARANDO: 'cinza', AGUARDANDO_CLIENTE: 'amarelo', PRONTO: 'verde', SAIU: 'cinza' };
+
+/** A fase com as palavras do pedido: o de retirar não "sai". */
+function Andamento({ p }: { p: PedidoResumo }) {
+  if (!p.tempo) return <Selo cor={COR_SITUACAO[p.situacao]}>{rotuloSituacaoPedido(p.situacao, p.modalidade)}</Selo>;
+  return <Selo cor={COR_FASE[p.tempo.fase]}>{p.tempo.fase === 'SAIU' ? rotuloSituacaoPedido(p.situacao, p.modalidade) : ROTULO_FASE[p.tempo.fase].titulo}</Selo>;
+}
+
+const doChip = (p: PedidoResumo, c: Chip) => (c === 'RECUSOU' ? p.clienteRecusou : p.tempo?.fase === c);
 
 const reais = (c: number) => (c / 100).toFixed(2).replace('.', ',');
 
 export function PainelPedidos() {
   const { empresaId } = useAuth();
-  const [filtro, setFiltro] = useState<FiltroPedidos>({ situacao: 'ABERTOS' });
+  const [chip, setChip] = useState<Chip>('ABERTOS');
+  const [datas, setDatas] = useState<{ de?: string; ate?: string }>({});
   const [busca, setBusca] = useState('');
   const [selecionado, setSelecionado] = useState<string | null>(null);
-  const parametros = new URLSearchParams(Object.entries({ ...filtro, busca: busca.trim() }).filter(([, v]) => v) as [string, string][]).toString();
-  const { data: pedidos = [], error } = useQuery({
-    queryKey: ['pedidos', empresaId, parametros],
-    queryFn: () => api<PedidoResumo[]>(`/pedidos${parametros ? `?${parametros}` : ''}`),
-    refetchInterval: 15_000,
-  });
+  const lerDeNovo = chip === 'CONCLUIDO' || chip === 'CANCELADO' || chip === 'TODOS';
+  const parametros = (situacao: string) => new URLSearchParams(Object.entries({ situacao, ...datas, busca: busca.trim() }).filter(([, v]) => v) as [string, string][]).toString();
+  const doAbertos = parametros('ABERTOS');
+  const doChipLido = parametros(chip === 'TODOS' ? '' : chip);
+  const abertos = useQuery({ queryKey: ['pedidos', empresaId, doAbertos], queryFn: () => api<PedidoResumo[]>(`/pedidos?${doAbertos}`), refetchInterval: 15_000 });
+  const outros = useQuery({ queryKey: ['pedidos', empresaId, doChipLido], queryFn: () => api<PedidoResumo[]>(`/pedidos?${doChipLido}`), refetchInterval: 15_000, enabled: lerDeNovo });
+  const consulta = lerDeNovo ? outros : abertos;
+  const lidos = consulta.data ?? [];
+  const pedidos = lerDeNovo || chip === 'ABERTOS' ? lidos : lidos.filter((p) => doChip(p, chip));
+  const quantos = (c: Chip): number | null => {
+    if (!abertos.data || c === 'CONCLUIDO' || c === 'CANCELADO' || c === 'TODOS') return null;
+    return c === 'ABERTOS' ? abertos.data.length : abertos.data.filter((p) => doChip(p, c)).length;
+  };
+
+  // Esc fecha o pedido; com uma janela aberta, quem fecha é ela.
+  useEffect(() => {
+    if (!selecionado) return;
+    const tecla = (e: KeyboardEvent) => e.key === 'Escape' && !document.querySelector('[role="dialog"]') && setSelecionado(null);
+    window.addEventListener('keydown', tecla, true);
+    return () => window.removeEventListener('keydown', tecla, true);
+  }, [selecionado]);
 
   return (
-    <div className="grid gap-4 lg:grid-cols-[minmax(0,380px)_minmax(0,1fr)]">
-      <section className="space-y-3">
-        <div className="grid grid-cols-2 gap-2">
-          <Selecao rotulo="Situação" value={filtro.situacao ?? ''} onChange={(e) => setFiltro({ ...filtro, situacao: (e.target.value || undefined) as FiltroPedidos['situacao'] })}>
-            {FILTROS.map((f) => (
-              <option key={f.rotulo} value={f.valor}>{f.rotulo}</option>
-            ))}
-          </Selecao>
-          <Campo rotulo="Buscar" placeholder="Nº, nome, telefone ou vendedor" value={busca} onChange={(e) => setBusca(e.target.value)} />
-          <Campo rotulo="De" type="date" value={filtro.de ?? ''} onChange={(e) => setFiltro({ ...filtro, de: e.target.value || undefined })} />
-          <Campo rotulo="Até" type="date" value={filtro.ate ?? ''} onChange={(e) => setFiltro({ ...filtro, ate: e.target.value || undefined })} />
-        </div>
-        {error && <Alerta>{(error as Error).message}</Alerta>}
-        {pedidos.length === 0 && <p className="py-6 text-center text-sm text-slate-500">Nenhum pedido.</p>}
-        <ul className="divide-y divide-slate-100 overflow-hidden rounded-lg border border-slate-200 bg-white">
-          {pedidos.map((p) => (
-            <li key={p.id}>
-              <button type="button" data-testid="linha-pedido" onClick={() => setSelecionado(p.id)} className={`flex w-full items-start justify-between gap-3 px-3 py-2.5 text-left hover:bg-slate-50 ${selecionado === p.id ? 'bg-blue-50' : ''}`}>
-                <span className="min-w-0">
-                  <span className="block text-sm font-semibold text-slate-900">nº {p.numero} · {p.clienteNome}</span>
-                  <span className="block text-xs text-slate-500">
-                    {formatarData(p.criadoEm)} · {ROTULO_MODALIDADE[p.modalidade].titulo}
-                    {p.agendamento ? ` · ${textoFaixa(p.agendamento, '')}` : ''}
-                  </span>
-                  {p.vendedorNome && <span className="block text-xs text-indigo-700">Venda de {p.vendedorNome}</span>}
-                </span>
-                <span className="flex shrink-0 flex-col items-end gap-1">
-                  <Selo cor={COR_SITUACAO[p.situacao]}>{rotuloSituacaoPedido(p.situacao, p.modalidade)}</Selo>
-                  {p.aguardandoCliente && <span className="text-xs text-amber-700">Esperando o cliente</span>}
-                  {p.noCaixa && <span className="text-xs text-slate-500">No caixa do FarmaERP</span>}
-                  <span className="text-xs font-medium text-slate-700">{formatarCentavos(p.totalCentavos)}</span>
-                </span>
-              </button>
-            </li>
-          ))}
-        </ul>
-      </section>
-      <section>{selecionado ? <DetalhePedido key={selecionado} id={selecionado} /> : <p className="rounded-lg border border-dashed border-slate-300 p-8 text-center text-sm text-slate-500">Escolha um pedido para ver os detalhes.</p>}</section>
+    <div className="space-y-4">
+      <div className="flex flex-wrap gap-1.5" role="group" aria-label="Andamento">
+        {CHIPS.map((x) => (
+          <button key={x.valor} type="button" aria-pressed={chip === x.valor} onClick={() => setChip(x.valor)} className={`rounded-full px-3 py-1.5 font-display text-sm font-semibold ${chip === x.valor ? 'bg-slate-800 text-white' : 'bg-white text-slate-700 ring-1 ring-slate-200 hover:bg-slate-100'}`}>
+            {x.rotulo}
+            {quantos(x.valor) !== null && <span className="ml-1.5 tabular-nums opacity-70">{quantos(x.valor)}</span>}
+          </button>
+        ))}
+      </div>
+      <div className={`grid items-start gap-4 ${selecionado ? 'lg:grid-cols-[minmax(0,5fr)_minmax(0,7fr)]' : ''}`}>
+        <section className="min-w-0 space-y-3">
+          <div className="flex flex-wrap gap-2 [&>label]:min-w-36 [&>label]:flex-1">
+            <Campo rotulo="Buscar" placeholder="Nº, nome, telefone ou vendedor" value={busca} onChange={(e) => setBusca(e.target.value)} />
+            <Campo rotulo="De" type="date" value={datas.de ?? ''} onChange={(e) => setDatas({ ...datas, de: e.target.value || undefined })} />
+            <Campo rotulo="Até" type="date" value={datas.ate ?? ''} onChange={(e) => setDatas({ ...datas, ate: e.target.value || undefined })} />
+          </div>
+          {consulta.error && <Alerta>{(consulta.error as Error).message}</Alerta>}
+          <div className="overflow-x-auto rounded-xl border border-slate-200 bg-white">
+            <table className="w-full text-sm">
+              <thead className="border-b border-slate-200 text-left text-xs text-slate-500">
+                <tr>
+                  <th className="px-3 py-2 font-medium">Pedido</th>
+                  <th className="px-3 py-2 font-medium">Cliente</th>
+                  <th className="px-3 py-2 text-right font-medium">Itens</th>
+                  <th className="px-3 py-2 font-medium">Andamento</th>
+                </tr>
+              </thead>
+              <tbody className="divide-y divide-slate-100">
+                {pedidos.map((p) => (
+                  <tr key={p.id} data-testid="linha-pedido" onClick={() => setSelecionado(p.id)} className={`cursor-pointer align-top hover:bg-slate-50 ${selecionado === p.id ? 'bg-blue-50' : ''}`}>
+                    <td className="px-3 py-2.5 whitespace-nowrap">
+                      <button type="button" className="font-display font-bold text-slate-900">nº {p.numero}</button>
+                      <span className="block text-xs text-slate-500">{formatarData(p.criadoEm)}</span>
+                    </td>
+                    <td className="px-3 py-2.5">
+                      <span className="block font-medium text-slate-900">{p.clienteNome}</span>
+                      <span className="block text-xs text-slate-500">
+                        {ROTULO_MODALIDADE[p.modalidade].titulo}
+                        {p.agendamento ? `, ${textoFaixa(p.agendamento, '')}` : ''}
+                      </span>
+                      <span className={`block text-xs ${p.vendedorNome ? 'text-indigo-700' : 'text-slate-500'}`}>{p.vendedorNome ? `Venda de ${p.vendedorNome}` : 'Link da loja'}</span>
+                    </td>
+                    <td className="px-3 py-2.5 text-right whitespace-nowrap tabular-nums">
+                      {p.unidades}
+                      <span className="block text-xs text-slate-500">{formatarCentavos(p.totalCentavos)}</span>
+                    </td>
+                    <td className="px-3 py-2.5">
+                      <span className="flex flex-wrap items-center gap-x-2 gap-y-1">
+                        <Andamento p={p} />
+                        {p.tempo && <Cronometro tempo={p.tempo} lidoEm={consulta.dataUpdatedAt} />}
+                      </span>
+                      {p.separacao && <span className="block text-xs text-slate-600">com {p.separacao.minha ? 'você' : p.separacao.porNome}</span>}
+                      {p.clienteRecusou && <span className="block text-xs text-red-700">Cliente recusou a alteração</span>}
+                      {p.noCaixa && <span className="block text-xs text-slate-500">No caixa do FarmaERP</span>}
+                    </td>
+                  </tr>
+                ))}
+              </tbody>
+            </table>
+            {pedidos.length === 0 && <p className="py-8 text-center text-sm text-slate-500">Nenhum pedido.</p>}
+          </div>
+        </section>
+        {selecionado && (
+          <section className="min-w-0">
+            <DetalhePedido key={selecionado} id={selecionado} aoFechar={() => setSelecionado(null)} />
+          </section>
+        )}
+      </div>
     </div>
   );
 }
@@ -153,20 +220,29 @@ function RespostaDoItem({ pedidoId, item, podeResponder, aoSalvar }: { pedidoId:
   );
 }
 
-function DetalhePedido({ id }: { id: string }) {
+function DetalhePedido({ id, aoFechar }: { id: string; aoFechar: () => void }) {
   const { empresaId, pode } = useAuth();
   const cliente = useQueryClient();
   const podeEditar = pode('pedido.gerenciar');
   const chave = ['pedido', empresaId, id];
-  const { data: p, error } = useQuery({ queryKey: chave, queryFn: () => api<PedidoCompleto>(`/pedidos/${id}`), refetchInterval: 15_000 });
+  const { data: p, error, dataUpdatedAt } = useQuery({ queryKey: chave, queryFn: () => api<PedidoCompleto>(`/pedidos/${id}`), refetchInterval: 15_000 });
   const [propondo, setPropondo] = useState(false);
   const [folha, setFolha] = useState(false);
+  const [auditando, setAuditando] = useState(false);
+  const [separar, setSeparar] = useState<Record<string, number>>({});
+  // Mudou o pedido (o cliente aceitou a alteração, por exemplo): os ajustes de antes não valem mais.
+  const itensLidos = JSON.stringify(p?.itens.map((i) => [i.codigo, i.quantidade]));
+  useEffect(() => setSeparar({}), [itensLidos]);
   const atualizar = (novo: PedidoCompleto) => {
     cliente.setQueryData(chave, novo);
     void cliente.invalidateQueries({ queryKey: ['pedidos', empresaId] });
   };
   const situacao = useMutation({
     mutationFn: (corpo: { situacao: SituacaoPedido; motivo?: string }) => api<PedidoCompleto>(`/pedidos/${id}/situacao`, { metodo: 'POST', corpo }),
+    onSuccess: atualizar,
+  });
+  const separacao = useMutation({
+    mutationFn: ({ acao, corpo }: { acao: 'iniciar' | 'devolver'; corpo?: unknown }) => api<PedidoCompleto>(`/pedidos/${id}/separacao/${acao}`, { metodo: 'POST', corpo: corpo ?? {} }),
     onSuccess: atualizar,
   });
   const desistir = useMutation({ mutationFn: () => api<PedidoCompleto>(`/pedidos/${id}/proposta/desistir`, { metodo: 'POST' }), onSuccess: atualizar });
@@ -191,8 +267,17 @@ function DetalhePedido({ id }: { id: string }) {
             {p.vendedorNome ? `Venda de ${p.vendedorNome} pelo aplicativo em ${formatarData(p.criadoEm)}` : `Recebido em ${formatarData(p.criadoEm)}${p.aceitoPorNome ? ` · aceito por ${p.aceitoPorNome}` : ''}`}
           </p>
         </div>
-        <Selo cor={COR_SITUACAO[p.situacao]}>{rotuloSituacaoPedido(p.situacao, p.modalidade)}</Selo>
+        <div className="flex items-center gap-2">
+          <Andamento p={p} />
+          {p.tempo && <Cronometro tempo={p.tempo} lidoEm={dataUpdatedAt} limite />}
+          <button type="button" onClick={aoFechar} className="rounded p-1 text-slate-500 hover:bg-slate-100" aria-label="Fechar pedido">✕</button>
+        </div>
       </div>
+      {p.separacao && (
+        <p className="text-sm text-slate-600" data-testid="com-quem">
+          Em separação com <strong className="font-semibold text-slate-900">{p.separacao.minha ? 'você' : p.separacao.porNome}</strong> desde {formatarData(p.separacao.em)}
+        </p>
+      )}
 
       {p.noCaixa && (
         <p className="rounded-md border border-slate-200 bg-slate-50 px-3 py-2 text-sm text-slate-700" data-testid="pedido-no-caixa">
@@ -200,9 +285,17 @@ function DetalhePedido({ id }: { id: string }) {
         </p>
       )}
       {situacao.error && <Alerta>{(situacao.error as Error).message}</Alerta>}
+      {separacao.error && <Alerta>{(separacao.error as Error).message}</Alerta>}
       {podeGerenciar && aberto && (
         <div className="flex flex-wrap gap-2">
-          {proxima && avancar && (
+          {p.situacao === 'NOVO' && !p.separacao && <Botao disabled={separacao.isPending || p.aguardandoCliente} onClick={() => separacao.mutate({ acao: 'iniciar' })}>Começar a separar</Botao>}
+          {p.situacao === 'NOVO' && p.separacao && !p.separacao.minha && (
+            <Botao variante="secundario" disabled={separacao.isPending || p.aguardandoCliente} onClick={() => window.confirm(`${p.separacao!.porNome} está separando este pedido. Assumir a separação?`) && separacao.mutate({ acao: 'iniciar', corpo: { assumir: true } })}>Assumir a separação</Botao>
+          )}
+          {p.situacao === 'NOVO' && p.separacao?.minha && !p.aguardandoCliente && (
+            <Botao variante="secundario" disabled={separacao.isPending} onClick={() => window.confirm('Devolver para a lista? A conferência volta a zero.') && separacao.mutate({ acao: 'devolver' })}>Devolver para a lista</Botao>
+          )}
+          {p.situacao !== 'NOVO' && proxima && avancar && (
             <Botao disabled={situacao.isPending || p.aguardandoCliente} onClick={() => situacao.mutate({ situacao: proxima })}>{avancar}</Botao>
           )}
           {!p.aguardandoCliente && !p.enviadoAoFarmaerp && <Botao variante="secundario" onClick={() => setPropondo(true)}>Propor alteração</Botao>}
@@ -216,7 +309,7 @@ function DetalhePedido({ id }: { id: string }) {
                 if (motivo !== null) situacao.mutate({ situacao: 'CANCELADO', motivo });
               }}
             >
-              Cancelar
+              Cancelar pedido
             </Botao>
           )}
         </div>
@@ -307,57 +400,34 @@ function DetalhePedido({ id }: { id: string }) {
         </div>
       </div>
 
-      <table className="w-full text-sm">
-        <thead className="text-left text-xs text-slate-500">
-          <tr>
-            <th className="py-1 font-medium">Produto</th>
-            <th className="py-1 text-right font-medium">Qtd.</th>
-            <th className="py-1 text-right font-medium">Preço</th>
-            <th className="py-1 text-right font-medium">Total</th>
-          </tr>
-        </thead>
-        <tbody>
-          {p.itens.map((i) => (
-            <tr key={i.codigo} className="border-t border-slate-100 align-top">
-              <td className="py-1.5">
-                {i.nome} <span className="text-xs text-slate-400">{i.codigoBarras || i.codigo}</span>
-                {(i.observacao || i.resposta) && (
-                  <RespostaDoItem pedidoId={p.id} item={i} podeResponder={podeGerenciar && p.situacao !== 'CONCLUIDO' && p.situacao !== 'CANCELADO'} aoSalvar={atualizar} />
-                )}
-              </td>
-              <td className="py-1.5 text-right">{i.quantidade}</td>
-              <td className="py-1.5 text-right">{formatarCentavos(i.precoCentavos)}</td>
-              <td className="py-1.5 text-right">{formatarCentavos(i.precoCentavos * i.quantidade)}</td>
-            </tr>
-          ))}
-        </tbody>
-        <tfoot className="text-sm">
-          <tr className="border-t border-slate-200"><td colSpan={3} className="pt-2 text-right">Produtos</td><td className="pt-2 text-right">{formatarCentavos(p.totais.subtotalCentavos)}</td></tr>
-          <tr><td colSpan={3} className="text-right">Entrega</td><td className="text-right">{formatarCentavos(p.totais.taxaCentavos)}</td></tr>
-          {p.totais.descontoCentavos > 0 && <tr><td colSpan={3} className="text-right">Desconto</td><td className="text-right">-{formatarCentavos(p.totais.descontoCentavos)}</td></tr>}
-          <tr className="font-bold"><td colSpan={3} className="text-right">Total</td><td className="text-right">{formatarCentavos(p.totais.totalCentavos)}</td></tr>
-        </tfoot>
-      </table>
+      <Separacao
+        pedido={p}
+        podeGerenciar={podeGerenciar}
+        separar={separar}
+        mudarSeparar={setSeparar}
+        atualizar={atualizar}
+        concluindo={situacao.isPending}
+        aoPropor={() => setPropondo(true)}
+        aoConcluir={() => {
+          const { conferidas, total, completa } = progressoConferencia(p.itens, p.conferencia);
+          if (completa || window.confirm(`Só ${conferidas} de ${total} unidades foram conferidas. Concluir mesmo assim? O pedido fica aceito.`)) situacao.mutate({ situacao: 'EM_SEPARACAO' });
+        }}
+        observacaoDoItem={(i) => (i.observacao || i.resposta) && <RespostaDoItem pedidoId={p.id} item={i} podeResponder={podeGerenciar && aberto} aoSalvar={atualizar} />}
+      />
 
-      {p.historico.length > 0 && (
-        <div>
-          <h3 className="mb-1 text-sm font-semibold text-slate-900">Histórico</h3>
-          <ol className="space-y-0.5 text-xs text-slate-600">
-            {[...p.historico].reverse().map((h, n) => (
-              <li key={n}>{formatarData(h.em)} · {h.texto}{h.por ? ` (${h.por})` : ' (cliente)'}</li>
-            ))}
-          </ol>
-        </div>
-      )}
+      <div>
+        <Botao variante="secundario" onClick={() => setAuditando(true)}>Auditoria e tempos do pedido</Botao>
+      </div>
 
-      {propondo && <EditorProposta pedido={p} aoFechar={() => setPropondo(false)} aoSalvar={(novo) => { atualizar(novo); setPropondo(false); }} />}
+      {auditando && <AuditoriaPedido id={p.id} numero={p.numero} aoFechar={() => setAuditando(false)} />}
+      {propondo && <EditorProposta pedido={p} separar={separar} aoFechar={() => setPropondo(false)} aoSalvar={(novo) => { atualizar(novo); setPropondo(false); }} />}
       {folha && <FolhaDeLancamento pedido={p} podeImprimir={podeGerenciar} aoFechar={() => setFolha(false)} aoImprimir={() => void cliente.invalidateQueries({ queryKey: chave })} />}
     </div>
   );
 }
 
-function EditorProposta({ pedido, aoFechar, aoSalvar }: { pedido: PedidoCompleto; aoFechar: () => void; aoSalvar: (p: PedidoCompleto) => void }) {
-  const [quantidades, setQuantidades] = useState<Record<string, string>>(() => Object.fromEntries(pedido.itens.map((i) => [i.codigo, String(i.quantidade)])));
+function EditorProposta({ pedido, separar, aoFechar, aoSalvar }: { pedido: PedidoCompleto; separar: Record<string, number>; aoFechar: () => void; aoSalvar: (p: PedidoCompleto) => void }) {
+  const [quantidades, setQuantidades] = useState<Record<string, string>>(() => Object.fromEntries(pedido.itens.map((i) => [i.codigo, String(separar[i.codigo] ?? i.quantidade)])));
   const [modalidade, setModalidade] = useState<ModalidadeEntrega>(pedido.modalidade);
   const [faixa, setFaixa] = useState(pedido.agendamento ? `${pedido.agendamento.data}|${pedido.agendamento.inicio}` : '');
   const [taxa, setTaxa] = useState(reais(pedido.totais.taxaCentavos));

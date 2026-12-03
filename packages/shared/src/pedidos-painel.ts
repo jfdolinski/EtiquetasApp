@@ -3,6 +3,7 @@
  * link de acompanhamento), conversa pelo WhatsApp e a folha de lançamento na impressora térmica.
  */
 import { dadosCodigoBarras } from './etiquetas/valores';
+import type { Conferencia, SeparacaoPedido, TempoFase } from './pedidos-separacao';
 import {
   formatarCelular,
   formatarCentavos,
@@ -171,6 +172,12 @@ export interface PedidoResumo {
   vendedorNome: string | null;
   /** Tratado no caixa do FarmaERP: a loja só acompanha (`pedidoNoCaixaFarmaerp`). */
   noCaixa: boolean;
+  /** Fase de agora e há quanto tempo; nulo quando terminou. */
+  tempo: TempoFase | null;
+  /** Quem está separando; nulo se ninguém pegou ou já concluiu. */
+  separacao: SeparacaoPedido | null;
+  /** O cliente recusou a última alteração e o pedido ainda não foi aceito. */
+  clienteRecusou: boolean;
 }
 
 export interface PedidoCompleto extends PedidoResumo {
@@ -186,6 +193,8 @@ export interface PedidoCompleto extends PedidoResumo {
   /** O link de acompanhamento, para mandar ao cliente. */
   codigoAcompanhamento: string;
   aceitoPorNome: string | null;
+  conferencia: Conferencia;
+  exigirConferencia: boolean;
   /** Aceito e enviado ao FarmaERP: não dá mais para propor alteração aqui. */
   enviadoAoFarmaerp: boolean;
   proposta: (PropostaPedido & { versao: string; autorNome: string | null; diferencas: string[]; totais: TotaisPedido }) | null;

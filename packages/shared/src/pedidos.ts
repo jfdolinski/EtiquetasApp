@@ -3,6 +3,7 @@
  * e envia; a loja acompanha no painel. Ver docs/PEDIDOS.md. Valores sempre em centavos (inteiros):
  * total, mínimo e troco não podem errar por arredondamento.
  */
+import { problemaNaConfigSeparacao, separacaoVigente, type ConfigSeparacao } from './pedidos-separacao';
 import type { Registro } from './etiquetas/tipos';
 import { somarDias, textoNaTela } from './etiquetas/valores';
 import { numeroDe } from './avulsa';
@@ -177,6 +178,8 @@ export interface ConfigPedidos extends ColunasCatalogo {
   camposDetalhe: CampoDetalhe[];
   /** O vendedor lançando pedidos pelo aplicativo, com a mesma cópia dos produtos e as mesmas reservas. */
   vendas: ConfigVendas;
+  /** Tempos das fases e conferência; sem o campo (configuração antiga) vale `separacaoVigente`. */
+  separacao?: ConfigSeparacao;
 }
 
 /** Só o que muda para o vendedor; produtos, preços, entrega e taxas são os do link. */
@@ -298,7 +301,7 @@ export function problemaNaConfigPedidos(c: ConfigPedidos): string | null {
     if (d.rotulo.length > MAX_ROTULO_DETALHE) return `O nome do campo “${d.coluna}” pode ter até ${MAX_ROTULO_DETALHE} caracteres.`;
   }
   if (new Set(campos.map((d) => d.coluna.toLowerCase())).size !== campos.length) return 'Uma coluna aparece duas vezes no detalhe do produto.';
-  return problemaNaConfigVendas(c.vendas ?? CONFIG_VENDAS_PADRAO);
+  return problemaNaConfigVendas(c.vendas ?? CONFIG_VENDAS_PADRAO) ?? problemaNaConfigSeparacao(separacaoVigente(c.separacao));
 }
 
 export function problemaNosPrazosPedidos(intervaloMinutos: number, validadeMinutos: number): string | null {

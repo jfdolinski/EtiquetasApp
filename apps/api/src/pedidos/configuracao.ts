@@ -31,6 +31,7 @@ import {
   type ItemCatalogo,
   type ItemConteudoTela,
   type PreviaCatalogo,
+  separacaoVigente,
 } from '@etiquetas/shared';
 import { empresaBloqueada } from '../auth/acesso-empresa';
 import { config } from '../config';
@@ -140,6 +141,7 @@ function configLimpa(c: Partial<ConfigPedidos>): ConfigPedidos {
       exigirMinimo: c.vendas?.exigirMinimo === true,
       descontoMaximoPercentual: Number.isInteger(c.vendas?.descontoMaximoPercentual) ? Math.min(Math.max(c.vendas!.descontoMaximoPercentual, 0), MAX_DESCONTO_VENDEDOR_PERCENTUAL) : 0,
     },
+    separacao: separacaoVigente(c.separacao),
     camposDetalhe: (Array.isArray(c.camposDetalhe) ? c.camposDetalhe : []).slice(0, 50).map((d) => ({ coluna: coluna(d?.coluna) ?? '', rotulo: texto(d?.rotulo, 100) })),
   };
 }

@@ -19,6 +19,7 @@ export * from './painel';
 export * from './referencias';
 export * from './pedidos';
 export * from './pedidos-painel';
+export * from './pedidos-separacao';
 export * from './posts';
 export * from './telas';
 export * from './telas-conteudo';

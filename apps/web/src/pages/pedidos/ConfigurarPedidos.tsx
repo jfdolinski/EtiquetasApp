@@ -3,6 +3,12 @@ import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import {
   caminhoCatalogo,
   centavosDe,
+  FASES_PEDIDO,
+  MAX_PRAZO_FASE,
+  ROTULO_FASE,
+  separacaoVigente,
+  type ConfigSeparacao,
+  type FasePedido,
   COLUNAS_CATALOGO_FARMAERP,
   COLUNAS_PRODUTO_FARMAERP,
   type FontePedidos,
@@ -84,6 +90,9 @@ interface Formulario {
   impressoraFolhaId: string;
   camposDetalhe: CampoDetalhe[];
   vendas: ConfigVendas;
+  exigirConferencia: boolean;
+  /** Minutos como digitados; vazio = sem limite. */
+  prazos: Record<FasePedido, string>;
   /** Como digitado; vazio vale 0. */
   descontoVendedor: string;
 }
@@ -115,6 +124,8 @@ function formularioDe(c: ConfiguracaoPedidosResumo): Formulario {
     impressoraFolhaId: k.impressoraFolhaId ?? '',
     camposDetalhe: k.camposDetalhe ?? [],
     vendas: { ...CONFIG_VENDAS_PADRAO, ...(k.vendas ?? {}) },
+    exigirConferencia: separacaoVigente(k.separacao).exigirConferencia,
+    prazos: Object.fromEntries(FASES_PEDIDO.map((x) => [x, String(separacaoVigente(k.separacao).prazos[x] ?? '')])) as Formulario['prazos'],
     descontoVendedor: String(k.vendas?.descontoMaximoPercentual ?? 0),
   };
 }
@@ -138,6 +149,7 @@ function corpoDe(f: Formulario): SalvarConfiguracaoPedidos {
     impressoraFolhaId: f.impressoraFolhaId || null,
     camposDetalhe: f.camposDetalhe.map((d) => ({ coluna: d.coluna, rotulo: d.rotulo.trim() })),
     vendas: { ...f.vendas, descontoMaximoPercentual: f.descontoVendedor.trim() === '' ? 0 : Number(f.descontoVendedor.trim().replace(',', '.')) },
+    separacao: { exigirConferencia: f.exigirConferencia, prazos: Object.fromEntries(FASES_PEDIDO.map((x) => [x, f.prazos[x].trim() === '' ? null : Number(f.prazos[x])])) as ConfigSeparacao['prazos'] },
   };
   return { ativo: f.ativo, fonte: f.fonte, consultaId: f.fonte === 'FARMAERP' ? '' : f.consultaId, config, intervaloMinutos: Number(f.intervalo), validadeMinutos: Number(f.validade), horario: f.horario };
 }
@@ -413,6 +425,23 @@ export function ConfigurarPedidos() {
           <p className="text-xs text-slate-500">Fora do horário, o catálogo fica só para olhar, e só a entrega agendada continua aceitando pedidos.</p>
           <EditorHorario horario={f.horario} aoMudar={(horario) => mudar({ horario })} />
           {semHorario && <p className="text-xs text-amber-700">Sem horário cadastrado, a loja aparece sempre fechada: só a entrega agendada recebe pedidos.</p>}
+        </Secao>
+
+        <Secao titulo="Separação e tempos">
+          <p className="text-sm text-slate-600">O Flow mede sozinho quanto tempo cada pedido fica em cada fase. Com um limite, o tempo fica amarelo perto dele e vermelho quando passa. Vazio não tem limite.</p>
+          <div className="grid gap-3 sm:grid-cols-2">
+            {FASES_PEDIDO.map((x) => (
+              <Campo key={x} rotulo={`${ROTULO_FASE[x].titulo} (minutos)`} ajuda={ROTULO_FASE[x].ajuda} type="number" min={1} max={MAX_PRAZO_FASE} value={f.prazos[x]} onChange={(e) => mudar({ prazos: { ...f.prazos, [x]: e.target.value } })} />
+            ))}
+          </div>
+          <p className="text-xs text-slate-500">O limite novo vale para as fases que começarem depois de salvar.</p>
+          <label className="flex items-start gap-2 text-sm">
+            <input type="checkbox" className="mt-0.5" checked={f.exigirConferencia} onChange={(e) => mudar({ exigirConferencia: e.target.checked })} />
+            <span>
+              <span className="font-medium text-slate-900">Só concluir com todos os produtos conferidos</span>
+              <span className="block text-xs text-slate-500">O pedido só é aceito depois de conferir tudo na tela de separação do site. Com isto ligado, o aplicativo não aceita pedidos.</span>
+            </span>
+          </label>
         </Secao>
 
         <Secao titulo="Folha de lançamento">

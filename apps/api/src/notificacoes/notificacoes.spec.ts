@@ -70,7 +70,7 @@ describe('avaliação das regras', () => {
   it('pedido novo sem ninguém aceitar vira aviso, um por pedido, procurando só na empresa', async () => {
     const { servico, criadas, prisma } = montar({ regra: { evento: 'pedido_novo', limite: 0 } });
     await servico.avaliarEmpresa(EMPRESA, AGORA);
-    expect(prisma.pedido.findMany).toHaveBeenCalledWith(expect.objectContaining({ where: { empresaId: EMPRESA, situacao: 'NOVO', criadoEm: { lte: AGORA } } }));
+    expect(prisma.pedido.findMany).toHaveBeenCalledWith(expect.objectContaining({ where: { empresaId: EMPRESA, situacao: 'NOVO', separadorId: null, propostaEm: null, criadoEm: { lte: AGORA } } }));
     expect(criadas).toHaveLength(1);
     expect(criadas[0]).toMatchObject({ evento: 'pedido_novo', chave: 'pedido:p1', titulo: 'Pedido nº 7' });
     expect(String(criadas[0].mensagem)).toBe('Maria fez um pedido de R$ 63,29 há 2 minutos. Aceite em Pedidos.');
