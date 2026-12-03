@@ -454,6 +454,7 @@ ${logo ? `<meta property="og:image" content="${e(origem + logo)}">\n` : ''}<meta
       codigoLoja: loja?.ativo ? loja.codigoLink : null,
       numero: p.numero,
       situacao: p.situacao as SituacaoPedido,
+      separando: p.situacao === 'NOVO' && !!p.separadorId,
       criadoEm: p.criadoEm.toISOString(),
       nome: p.clienteNome,
       telefone: p.clienteTelefone,

@@ -722,7 +722,7 @@ export function rotuloSituacaoPedido(s: SituacaoPedido, modalidade: ModalidadeEn
     case 'NOVO':
       return 'Recebido';
     case 'EM_SEPARACAO':
-      return 'Em separação';
+      return 'Aceito';
     case 'PRONTO':
       return modalidade === 'RETIRADA' ? 'Pronto para retirar' : 'Saiu para entrega';
     case 'CONCLUIDO':
@@ -911,6 +911,8 @@ export interface PedidoPublico {
   codigoLoja: string | null;
   numero: number;
   situacao: SituacaoPedido;
+  /** Alguém da loja já está separando (quem, o cliente não vê). */
+  separando: boolean;
   criadoEm: string;
   nome: string;
   telefone: string;

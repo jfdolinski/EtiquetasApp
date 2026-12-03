@@ -19,7 +19,8 @@ import {
   normalizarCep,
   problemaNoEndereco,
   PRECISAO_BOA_METROS,
-  rotuloSituacaoPedido,
+  passoDoCliente,
+  passosDoCliente,
   clientePodeCancelar,
   clientePodeConfirmar,
   ROTULO_MODALIDADE,
@@ -44,7 +45,6 @@ import {
   type NovoPedido,
   type PedidoCriado,
   type PedidoPublico,
-  type SituacaoPedido,
   type CotacaoEntrega,
 } from '@etiquetas/shared';
 
@@ -1043,7 +1043,6 @@ function PedidoEnviado({ empresa, pedido }: { empresa: string; pedido: PedidoCri
   );
 }
 
-const PASSOS: SituacaoPedido[] = ['NOVO', 'EM_SEPARACAO', 'PRONTO', 'CONCLUIDO'];
 const RELER_ACOMPANHAMENTO_MS = 30_000;
 
 function Acompanhamento({ codigo }: { codigo: string }) {
@@ -1072,7 +1071,7 @@ function Acompanhamento({ codigo }: { codigo: string }) {
   }, [codigo]);
 
   if (!pedido) return erro ? <Aviso titulo="Pedido não encontrado">{erro.message}</Aviso> : <Aviso titulo="Carregando o pedido…" />;
-  const atual = PASSOS.indexOf(pedido.situacao);
+  const atual = passoDoCliente(pedido.situacao, pedido.separando);
   /** Cancelar ou confirmar o recebimento. A situação na tela pode estar velha: o servidor confere. */
   const decidir = async (acao: 'cancelar' | 'recebido') => {
     setRespondendo(true);
@@ -1175,10 +1174,10 @@ function Acompanhamento({ codigo }: { codigo: string }) {
             <p className="rounded-md bg-red-50 px-3 py-2 text-sm font-medium text-red-800" data-testid="situacao-pedido">Cancelado</p>
           ) : (
             <ol className="space-y-2">
-              {PASSOS.map((s, n) => (
+              {passosDoCliente(pedido.modalidade).map((s, n) => (
                 <li key={s} className={`flex items-center gap-2 text-sm ${n <= atual ? 'font-medium text-slate-900' : 'text-slate-400'}`} {...(n === atual ? { 'data-testid': 'situacao-pedido', 'aria-current': 'step' as const } : {})}>
                   <span className={`flex h-6 w-6 items-center justify-center rounded-full text-xs ${n < atual ? 'bg-emerald-600 text-white' : n === atual ? 'bg-blue-600 text-white' : 'bg-slate-200'}`}>{n < atual ? '✓' : n + 1}</span>
-                  {rotuloSituacaoPedido(s, pedido.modalidade)}
+                  {s}{n === atual && pedido.proposta ? ': esperando a sua resposta' : ''}
                 </li>
               ))}
             </ol>

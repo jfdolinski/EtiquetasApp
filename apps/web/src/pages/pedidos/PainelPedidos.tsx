@@ -27,6 +27,7 @@ import {
   type EstadoPedido,
   progressoConferencia,
   ROTULO_FASE,
+  rotuloAndamento,
   type FasePedido,
   type ModalidadeEntrega,
   type PedidoCompleto,
@@ -74,7 +75,7 @@ const COR_FASE: Record<FasePedido, 'verde' | 'amarelo' | 'cinza'> = { A_SEPARAR:
 /** A fase com as palavras do pedido: o de retirar não "sai". */
 function Andamento({ p }: { p: PedidoResumo }) {
   if (!p.tempo) return <Selo cor={COR_SITUACAO[p.situacao]}>{rotuloSituacaoPedido(p.situacao, p.modalidade)}</Selo>;
-  return <Selo cor={COR_FASE[p.tempo.fase]}>{p.tempo.fase === 'SAIU' ? rotuloSituacaoPedido(p.situacao, p.modalidade) : ROTULO_FASE[p.tempo.fase].titulo}</Selo>;
+  return <Selo cor={COR_FASE[p.tempo.fase]}>{rotuloAndamento(p.tempo.fase, p.situacao, p.modalidade)}</Selo>;
 }
 
 const doChip = (p: PedidoResumo, c: Chip) => (c === 'RECUSOU' ? p.clienteRecusou : p.tempo?.fase === c);

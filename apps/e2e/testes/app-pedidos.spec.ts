@@ -49,7 +49,7 @@ test('Pedidos no celular: lista, aceitar, folha, WhatsApp e cancelar com motivo'
   await vincular(page, e);
 
   await page.getByRole('tab', { name: 'Pedidos' }).click();
-  await expect(page.getByText('1 esperando alguém aceitar')).toBeVisible();
+  await expect(page.getByText('1 a separar')).toBeVisible();
   // As seis guias cabem na largura do celular.
   expect(await page.evaluate(() => document.documentElement.scrollWidth - window.innerWidth)).toBeLessThanOrEqual(0);
   await page.screenshot({ path: 'test-results/app-pedidos-lista.png' });
@@ -61,6 +61,7 @@ test('Pedidos no celular: lista, aceitar, folha, WhatsApp e cancelar com motivo'
   await expect(page.getByRole('button', { name: 'Imprimir a folha de lançamento' })).toHaveCount(0);
   await page.getByRole('button', { name: 'Aceitar pedido' }).click();
   await expect(page.getByRole('button', { name: 'Saiu para entrega' })).toBeVisible();
+  await expect(page.getByText('Pronto', { exact: true })).toBeVisible();
   await expect(page.getByText('Aceito por', { exact: false })).toBeVisible();
 
   // Sem o código no ERP, a folha não sai; com ele, vai para a fila.

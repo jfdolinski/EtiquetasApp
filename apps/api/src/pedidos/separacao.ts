@@ -66,7 +66,7 @@ const ROTULO_CAMPO: Record<string, string> = {
 function valorDoCampo(campo: string, v: unknown, modalidade: ModalidadeEntrega): string {
   if (v === null || v === undefined) return '—';
   // Na separação, EM_SEPARACAO é o pedido já aceito (fase Pronto).
-  if (campo === 'situacao') return v === 'EM_SEPARACAO' ? 'Aceito' : rotuloSituacaoPedido(v as SituacaoPedido, modalidade);
+  if (campo === 'situacao') return rotuloSituacaoPedido(v as SituacaoPedido, modalidade);
   if (campo === 'modalidade') return ROTULO_MODALIDADE[v as ModalidadeEntrega]?.titulo ?? String(v);
   if (campo === 'agendamento') return textoFaixa(v as FaixaAgendamento, '');
   if (campo === 'itens') return (v as ItemConferido[]).map((i) => `${i.quantidade} × ${i.nome} (${formatarCentavos(i.precoCentavos)})`).join('; ') || '—';

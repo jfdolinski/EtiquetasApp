@@ -2,9 +2,15 @@ import { describe, expect, it } from 'vitest';
 import * as app from '../../../apps/mobile/src/regras';
 import { buscarNoCatalogo, centavosDe, descontoMaximoCentavos, normalizarCelular, normalizarCep, textoDaMudanca, formatarCelular, formatarCentavos, ROTULO_MODALIDADE, ROTULO_PAGAMENTO, rotuloSituacaoPedido, linkMapa, PRECISAO_BOA_METROS, textoEndereco, textoFaixa } from './pedidos';
 import { linkWhatsApp, mensagemWhatsApp, PROXIMA_SITUACAO, rotuloAvancar } from './pedidos-painel';
+import { passoDoCliente, passosDoCliente, rotuloAndamento } from './pedidos-separacao';
 import { MENSAGEM_PEDIDO_NO_CAIXA } from './farmaerp';
 
 /** O aplicativo só importa tipos daqui: as regras de pedidos são copiadas em apps/mobile/src/regras.ts. */
+it('passos do cliente', () => {
+  expect(passosDoCliente('RETIRADA')).toEqual(['Recebido', 'Em separação', 'Separado', 'Pronto para retirar', 'Concluído']);
+  expect([passoDoCliente('NOVO', false), passoDoCliente('NOVO', true), passoDoCliente('EM_SEPARACAO', false), passoDoCliente('CANCELADO', false)]).toEqual([0, 1, 2, -1]);
+});
+
 describe('cópias do aplicativo', () => {
   it('dão o mesmo resultado que as regras daqui', () => {
     for (const c of [0, 5, 499, 123450, -250, 10_000_000]) expect(app.formatarCentavos(c)).toBe(formatarCentavos(c));
@@ -17,6 +23,7 @@ describe('cópias do aplicativo', () => {
         expect(app.rotuloSituacaoPedido(s, m)).toBe(rotuloSituacaoPedido(s, m));
         expect(app.rotuloAvancar(s, m)).toBe(rotuloAvancar(s, m));
       }
+      for (const f of [null, 'A_SEPARAR', 'SEPARANDO', 'AGUARDANDO_CLIENTE', 'PRONTO', 'SAIU'] as const) expect(app.rotuloAndamento(f, s, 'RETIRADA')).toBe(rotuloAndamento(f, s, 'RETIRADA'));
       expect(app.PROXIMA_SITUACAO[s]).toBe(PROXIMA_SITUACAO[s]);
     }
     for (const m of modalidades) expect(app.TITULO_MODALIDADE[m]).toBe(ROTULO_MODALIDADE[m].titulo);

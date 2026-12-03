@@ -747,7 +747,7 @@ test('Pedidos no caixa do FarmaERP: a loja aceita e altera no Flow; depois de de
   expect(await andamento(p1.numero, { status: 'accepted', at: agora() })).toEqual({ status: 200, j: {} });
   let p = await obter(p1.id);
   expect(p).toMatchObject({ situacao: 'EM_SEPARACAO', noCaixa: true });
-  expect(p.historico.at(-1)).toMatchObject({ texto: 'Em separação' });
+  expect(p.historico.at(-1)).toMatchObject({ texto: 'Aceito' });
   expect((await pedir('GET', '/pedidos', { token: emp.adminToken })).j.find((x: { id: string }) => x.id === p1.id).noCaixa).toBe(true);
   const recusa = await pedir('POST', `/pedidos/${p1.id}/situacao`, { token: emp.adminToken, corpo: { situacao: 'PRONTO' } });
   expect(recusa.status).toBe(400);

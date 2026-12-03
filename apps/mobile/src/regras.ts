@@ -261,7 +261,7 @@ export function rotuloSituacaoPedido(s: SituacaoPedidoApp, modalidade: Modalidad
     case 'NOVO':
       return 'Recebido';
     case 'EM_SEPARACAO':
-      return 'Em separação';
+      return 'Aceito';
     case 'PRONTO':
       return modalidade === 'RETIRADA' ? 'Pronto para retirar' : 'Saiu para entrega';
     case 'CONCLUIDO':
@@ -269,6 +269,14 @@ export function rotuloSituacaoPedido(s: SituacaoPedidoApp, modalidade: Modalidad
     default:
       return 'Cancelado';
   }
+}
+
+export type FaseApp = 'A_SEPARAR' | 'SEPARANDO' | 'AGUARDANDO_CLIENTE' | 'PRONTO' | 'SAIU';
+const TITULO_FASE: Record<FaseApp, string> = { A_SEPARAR: 'A separar', SEPARANDO: 'Em separação', AGUARDANDO_CLIENTE: 'Aguardando o cliente', PRONTO: 'Pronto', SAIU: '' };
+
+/** O mesmo nome que o painel do site mostra. Servidor antigo não manda a fase: vale a situação. */
+export function rotuloAndamento(fase: FaseApp | null | undefined, s: SituacaoPedidoApp, modalidade: ModalidadeApp): string {
+  return !fase || fase === 'SAIU' ? rotuloSituacaoPedido(s, modalidade) : TITULO_FASE[fase];
 }
 
 export const PROXIMA_SITUACAO: Partial<Record<SituacaoPedidoApp, SituacaoPedidoApp>> = { NOVO: 'EM_SEPARACAO', EM_SEPARACAO: 'PRONTO', PRONTO: 'CONCLUIDO' };

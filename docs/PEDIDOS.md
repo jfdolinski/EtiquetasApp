@@ -75,7 +75,7 @@ O vendedor logado no aplicativo lança o pedido do cliente: "Nova venda" na guia
 - exigir ou não o pedido mínimo;
 - desconto máximo do vendedor, em % dos produtos (0 = nenhum, até 50%).
 
-Fluxo no celular: busca por nome ou código, ou leitura do código de barras pela câmera; carrinho com quantidade e observação por produto; dados do cliente (nome, celular, entrega com CEP pela API, faixa da agendada, pagamento e troco, desconto, observação); lançar. O servidor confere tudo de novo, como no link (preço ou estoque mudou: volta com os itens para confirmar). O pedido **nasce aceito pelo vendedor** (Em separação): a folha de lançamento sai com o código dele no ERP. Depois de lançar, o vendedor manda o link do acompanhamento pelo WhatsApp (o cliente acompanha, aceita alterações e confirma o recebimento como no link) e, com `pedido.gerenciar`, imprime a folha. O carrinho em andamento fica guardado no aparelho. Limite de 60 vendas por hora por vendedor. Sem internet não vende.
+Fluxo no celular: busca por nome ou código, ou leitura do código de barras pela câmera; carrinho com quantidade e observação por produto; dados do cliente (nome, celular, entrega com CEP pela API, faixa da agendada, pagamento e troco, desconto, observação); lançar. O servidor confere tudo de novo, como no link (preço ou estoque mudou: volta com os itens para confirmar). O pedido **nasce aceito pelo vendedor** (Pronto, na lista): a folha de lançamento sai com o código dele no ERP. Depois de lançar, o vendedor manda o link do acompanhamento pelo WhatsApp (o cliente acompanha, aceita alterações e confirma o recebimento como no link) e, com `pedido.gerenciar`, imprime a folha. O carrinho em andamento fica guardado no aparelho. Limite de 60 vendas por hora por vendedor. Sem internet não vende.
 
 Painel e aplicativo marcam "Venda de Fulano", e a busca do painel acha pelo nome do vendedor. Quem tem só `pedido.vender` vê no aplicativo apenas as próprias vendas.
 
@@ -103,3 +103,5 @@ A aba Pedidos é a tela de separação. O caminho do pedido:
 O tempo de cada fase e tudo o que muda no pedido são gravados pelo próprio banco, venha a mudança do site, do app, do link, do entregador ou do FarmaERP. Em Pedidos › Configuração › Separação e tempos, cada empresa define o limite em minutos de cada fase (vazio = sem limite) e se a conferência de todos os produtos é obrigatória. Pedidos de antes desta versão não têm tempo da fase em que já estavam.
 
 O aplicativo de celular ainda não tem a conferência: com ela obrigatória, o pedido só é aceito pelo site.
+
+**Nomes das fases:** painel e aplicativo mostram a fase (`rotuloAndamento`); o cliente vê Recebido, Em separação, Separado, Saiu para entrega ou Pronto para retirar, e Concluído (`passosDoCliente`), sem saber quem separa.

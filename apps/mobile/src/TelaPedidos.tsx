@@ -12,7 +12,7 @@ import {
   PROXIMA_SITUACAO,
   rotuloAvancar,
   MENSAGEM_PEDIDO_NO_CAIXA,
-  rotuloSituacaoPedido,
+  rotuloAndamento,
   linkMapa,
   PRECISAO_BOA_METROS,
   textoEndereco,
@@ -26,6 +26,7 @@ import { Alerta, Botao, cores } from './ui';
 
 const INTERVALO_MS = 30_000;
 const COR_SITUACAO: Record<SituacaoPedidoApp, string> = { NOVO: cores.aviso, EM_SEPARACAO: cores.azul, PRONTO: cores.azul, CONCLUIDO: cores.ok, CANCELADO: cores.erro };
+const corDoAndamento = (p: PedidoResumo) => (p.tempo?.fase === 'AGUARDANDO_CLIENTE' ? cores.aviso : p.tempo?.fase === 'SEPARANDO' ? cores.azul : COR_SITUACAO[p.situacao]);
 
 /**
  * Os pedidos do link da empresa, no celular: ver, aceitar, avançar, cancelar, falar com o cliente pelo
@@ -64,7 +65,7 @@ export function TelaPedidos({ api, usuario, servidor }: { api: Api; usuario: Usu
   if (vendendo) return <TelaVenda api={api} usuario={usuario} servidor={servidor} aoSair={() => setVendendo(false)} />;
   if (aberto) return <DetalhePedido api={api} usuario={usuario} servidor={servidor} id={aberto} aoVoltar={() => setAberto(null)} />;
 
-  const novos = pedidos.filter((p) => p.situacao === 'NOVO').length;
+  const aSepararAgora = pedidos.filter((p) => (p.tempo ? p.tempo.fase === 'A_SEPARAR' : p.situacao === 'NOVO')).length;
   return (
     <FlatList
       style={{ backgroundColor: cores.fundo }}
@@ -75,7 +76,7 @@ export function TelaPedidos({ api, usuario, servidor }: { api: Api; usuario: Usu
       ListHeaderComponent={
         <>
           <Text accessibilityRole="header" style={estilos.titulo}>{podeVer ? 'Pedidos' : 'Minhas vendas'}</Text>
-          {podeVer ? <Text style={estilos.sub}>{novos ? `${novos} esperando alguém aceitar` : 'Nenhum pedido esperando'}</Text> : <Text style={estilos.sub}>As suas últimas vendas lançadas pelo aplicativo.</Text>}
+          {podeVer ? <Text style={estilos.sub}>{aSepararAgora ? `${aSepararAgora} a separar` : 'Nenhum pedido a separar'}</Text> : <Text style={estilos.sub}>As suas últimas vendas lançadas pelo aplicativo.</Text>}
           {podeVender ? <View style={{ marginBottom: 12 }}><Botao titulo="Nova venda" onPress={() => setVendendo(true)} /></View> : null}
           {podeVer ? (
             <View style={estilos.linha}>
@@ -91,13 +92,14 @@ export function TelaPedidos({ api, usuario, servidor }: { api: Api; usuario: Usu
         <Pressable accessibilityRole="button" accessibilityLabel={`Pedido ${p.numero}, ${p.clienteNome}`} disabled={!podeVer} onPress={() => setAberto(p.id)} style={estilos.cartao}>
           <View style={estilos.cabeca}>
             <Text style={estilos.nome} numberOfLines={1}>nº {p.numero} · {p.clienteNome}</Text>
-            <Text style={[estilos.situacao, { color: COR_SITUACAO[p.situacao] }]}>{rotuloSituacaoPedido(p.situacao, p.modalidade)}</Text>
+            <Text style={[estilos.situacao, { color: corDoAndamento(p) }]}>{rotuloAndamento(p.tempo?.fase, p.situacao, p.modalidade)}</Text>
           </View>
           <Text style={estilos.detalhe}>{TITULO_MODALIDADE[p.modalidade]}{p.agendamento ? ` · ${textoFaixa(p.agendamento)}` : ''}</Text>
           {p.vendedorNome && podeVer ? <Text style={[estilos.detalhe, { color: cores.azul }]}>Venda de {p.vendedorNome}</Text> : null}
           <View style={estilos.cabeca}>
             <Text style={estilos.detalhe}>{p.unidades} {p.unidades === 1 ? 'item' : 'itens'} · {formatarCentavos(p.totalCentavos)}</Text>
-            {p.aguardandoCliente ? <Text style={[estilos.detalhe, { color: cores.aviso }]}>Esperando o cliente</Text> : null}
+            {p.separacao ? <Text style={estilos.detalhe}>com {p.separacao.minha ? 'você' : p.separacao.porNome}</Text> : null}
+            {p.clienteRecusou ? <Text style={[estilos.detalhe, { color: cores.erro }]}>Cliente recusou</Text> : null}
             {p.noCaixa ? <Text style={estilos.detalhe}>No caixa do FarmaERP</Text> : null}
           </View>
         </Pressable>
@@ -168,7 +170,9 @@ function DetalhePedido({ api, usuario, servidor, id, aoVoltar }: { api: Api; usu
 
   const link = `${servidor}/loja/pedido/${p.codigoAcompanhamento}`;
   const proxima = PROXIMA_SITUACAO[p.situacao];
-  const avancar = rotuloAvancar(p.situacao, p.modalidade);
+  // Quem está separando conclui; com outra pessoa separando, não há o que avançar aqui.
+  const deOutro = !!p.separacao && !p.separacao.minha;
+  const avancar = deOutro ? null : p.separacao ? 'Concluir separação' : rotuloAvancar(p.situacao, p.modalidade);
   const aberto = !pedidoTerminado(p.situacao);
 
   return (
@@ -176,9 +180,10 @@ function DetalhePedido({ api, usuario, servidor, id, aoVoltar }: { api: Api; usu
       <Text accessibilityRole="link" style={estilos.voltar} onPress={aoVoltar}>‹ Pedidos</Text>
       <View style={estilos.cabeca}>
         <Text accessibilityRole="header" style={estilos.titulo}>Pedido nº {p.numero}</Text>
-        <Text style={[estilos.situacao, { color: COR_SITUACAO[p.situacao], marginTop: 8 }]}>{rotuloSituacaoPedido(p.situacao, p.modalidade)}</Text>
+        <Text style={[estilos.situacao, { color: corDoAndamento(p), marginTop: 8 }]}>{rotuloAndamento(p.tempo?.fase, p.situacao, p.modalidade)}</Text>
       </View>
       {p.vendedorNome ? <Text style={estilos.sub}>Venda de {p.vendedorNome} pelo aplicativo</Text> : p.aceitoPorNome ? <Text style={estilos.sub}>Aceito por {p.aceitoPorNome}</Text> : null}
+      {p.separacao ? <Text style={estilos.sub}>Em separação com {p.separacao.minha ? 'você' : p.separacao.porNome}</Text> : null}
       {erro ? <Alerta>{erro}</Alerta> : null}
       {aviso ? <Alerta tipo="ok">{aviso}</Alerta> : null}
 

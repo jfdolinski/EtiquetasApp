@@ -87,7 +87,7 @@ test('API: aceitar, folha na fila de impressão, proposta aceita e recusada, can
   expect((await pedir('POST', `/pedidos/${id}/situacao`, { token: atendente.token, corpo: { situacao: 'PRONTO' } })).status).toBe(400);
   const aceito = await pedir('POST', `/pedidos/${id}/situacao`, { token: atendente.token, corpo: { situacao: 'EM_SEPARACAO' } });
   expect(aceito.j).toMatchObject({ situacao: 'EM_SEPARACAO', aceitoPorNome: 'João Atendente' });
-  expect(aceito.j.historico.at(-1)).toMatchObject({ texto: 'Em separação', por: 'João Atendente' });
+  expect(aceito.j.historico.at(-1)).toMatchObject({ texto: 'Aceito', por: 'João Atendente' });
 
   // Sem o código no ERP de quem aceitou, a folha não sai.
   expect((await pedir('GET', `/pedidos/${id}/folha`, { token: atendente.token })).j.message).toMatch(/Código no ERP de João Atendente/);

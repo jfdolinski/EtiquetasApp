@@ -4,7 +4,7 @@
  * (cliente, entregador e FarmaERP).
  */
 import { normalizarCodigoBarras } from './banidos';
-import type { ItemConferido, SituacaoPedido } from './pedidos';
+import { rotuloSituacaoPedido, type ItemConferido, type ModalidadeEntrega, type SituacaoPedido } from './pedidos';
 
 export const FASES_PEDIDO = ['A_SEPARAR', 'SEPARANDO', 'AGUARDANDO_CLIENTE', 'PRONTO', 'SAIU'] as const;
 export type FasePedido = (typeof FASES_PEDIDO)[number];
@@ -23,6 +23,20 @@ export function faseDoPedido(p: { situacao: SituacaoPedido; aguardandoCliente: b
   if (p.aguardandoCliente) return 'AGUARDANDO_CLIENTE';
   if (p.situacao === 'NOVO') return p.separando ? 'SEPARANDO' : 'A_SEPARAR';
   return p.situacao === 'EM_SEPARACAO' ? 'PRONTO' : 'SAIU';
+}
+
+/** O nome da fase para a loja (painel e aplicativo): o pedido de retirar não "sai". */
+export function rotuloAndamento(fase: FasePedido | null | undefined, s: SituacaoPedido, modalidade: ModalidadeEntrega): string {
+  return !fase || fase === 'SAIU' ? rotuloSituacaoPedido(s, modalidade) : ROTULO_FASE[fase].titulo;
+}
+
+/** Os passos do acompanhamento do cliente. "Separado", e não "Pronto", para ninguém vir buscar antes da hora. */
+export const passosDoCliente = (modalidade: ModalidadeEntrega): string[] => ['Recebido', 'Em separação', 'Separado', rotuloSituacaoPedido('PRONTO', modalidade), 'Concluído'];
+
+/** Em que passo o pedido está; -1 no cancelado. */
+export function passoDoCliente(s: SituacaoPedido, separando: boolean): number {
+  if (s === 'NOVO') return separando ? 1 : 0;
+  return { EM_SEPARACAO: 2, PRONTO: 3, CONCLUIDO: 4, CANCELADO: -1 }[s];
 }
 
 export interface ConfigSeparacao {

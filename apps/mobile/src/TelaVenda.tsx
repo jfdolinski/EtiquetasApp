@@ -281,7 +281,7 @@ export function TelaVenda({ api, usuario, servidor, aoSair }: { api: Api; usuari
         {cabecalho}
         <View style={estilos.cartao}>
           <Text style={estilos.nome}>Pedido nº {feita.venda.numero} · {feita.nome}</Text>
-          <Text style={estilos.detalhe}>Total {formatarCentavos(feita.total)} · já aceito por você (Em separação).</Text>
+          <Text style={estilos.detalhe}>Total {formatarCentavos(feita.total)} · já aceito por você.</Text>
           <View style={{ gap: 8 }}>
             <Botao titulo="Mandar o acompanhamento no WhatsApp" onPress={() => void Linking.openURL(linkWhatsApp(feita.telefone, mensagemWhatsApp('contato', { numero: feita.venda.numero, clienteNome: feita.nome }, catalogo?.empresa ?? '', link)))} />
             {podeImprimir ? <Botao titulo="Imprimir a folha de lançamento" variante="secundario" ocupado={ocupado} onPress={() => void imprimirFolha()} /> : null}

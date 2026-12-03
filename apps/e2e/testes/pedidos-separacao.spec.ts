@@ -97,6 +97,10 @@ test('API: separação com conferência, um separador por vez, tempos de cada fa
   expect(assumido.j).toMatchObject({ tempo: { fase: 'SEPARANDO', prazoMinutos: 20 }, separacao: { minha: true } });
   expect((await pedir('GET', `/pedidos/${p.id}`, { token: dono.token })).j.separacao.minha).toBe(false);
 
+  const doCliente = async () => (await pedir('GET', `/loja/pedido/${feito.codigo}`, { ip: ip() })).j;
+  expect(await doCliente()).toMatchObject({ situacao: 'NOVO', separando: true });
+  expect(JSON.stringify(await doCliente())).not.toContain('Beto');
+
   // Leituras juntas não se perdem, e não passam do pedido.
   await Promise.all([acao(fora, 'conferir', { codigo: '7891234567895' }), acao(fora, 'conferir', { codigo: '10' })]);
   expect((await pedir('GET', `/pedidos/${p.id}`, { token: fora.token })).j.conferencia).toEqual({ 10: 2 });
