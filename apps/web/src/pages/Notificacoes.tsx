@@ -41,7 +41,7 @@ function Tela() {
   return (
     <>
       <Cabecalho titulo="Notificações" descricao="Avisos da empresa e o que deve avisar, de que jeito e em que horário." />
-      <div className="mb-4 flex gap-1 border-b border-slate-200" role="tablist">
+      <div className="mb-4 flex flex-wrap gap-x-1 border-b border-slate-200" role="tablist">
         <button type="button" role="tab" aria-selected={aba === 'recebidas'} className={classe('recebidas')} onClick={() => setAba('recebidas')}>Recebidas</button>
         <button type="button" role="tab" aria-selected={aba === 'regras'} className={classe('regras')} onClick={() => setAba('regras')}>O que e como avisar</button>
       </div>

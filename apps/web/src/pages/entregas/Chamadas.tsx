@@ -92,7 +92,7 @@ export function Chamadas({ config, mapa, abrir }: { config: ConfigEntregasEmpres
           </Selecao>
         </div>
         {gerencia && (
-          <div className="flex gap-2">
+          <div className="flex flex-wrap gap-2">
             <Botao variante="secundario" onClick={() => setRoteirizando(true)}>
               Roteirizar pedidos
             </Botao>

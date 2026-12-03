@@ -70,9 +70,9 @@ function Conteudo() {
         descricao="TVs, painéis de LED, projetores e tablets. Para vincular, abra o link /tv no equipamento."
         acoes={pode('tela.editar') && <Link to="/telas/vincular" className="inline-flex items-center rounded-md bg-blue-600 px-3.5 py-2 text-sm font-medium text-white hover:bg-blue-700">Vincular tela</Link>}
       />
-      <div role="tablist" className="mb-4 flex gap-1 border-b border-slate-200">
+      <div role="tablist" className="mb-4 flex flex-wrap gap-x-1 border-b border-slate-200">
         {abas.map(([id, rotulo]) => (
-          <button key={id} type="button" role="tab" aria-selected={aba === id} onClick={() => setAba(id)} className={`-mb-px border-b-2 px-3 py-2 text-sm font-medium ${aba === id ? 'border-blue-600 text-blue-700' : 'border-transparent text-slate-500 hover:text-slate-800'}`}>
+          <button key={id} type="button" role="tab" aria-selected={aba === id} onClick={() => setAba(id)} className={`-mb-px border-b-2 px-3 py-2 text-sm font-medium whitespace-nowrap ${aba === id ? 'border-blue-600 text-blue-700' : 'border-transparent text-slate-500 hover:text-slate-800'}`}>
             {rotulo}
           </button>
         ))}

@@ -30,7 +30,7 @@ export function Integracao() {
           Ligue o sistema da sua empresa (loja virtual, ERP, aplicativo próprio) ao Flow Entregas: com uma chave, ele abre chamadas, acompanha a situação e cancela. Informe também um endereço para receber um aviso a cada mudança da chamada (aceita, coletada, entregue, cancelada…).
         </p>
         <p>
-          Endereço da API: <code className="rounded bg-slate-100 px-1">{endereco()}</code>. O manual com os exemplos está no repositório do Flow, em <code className="rounded bg-slate-100 px-1">docs/API-ENTREGAS.md</code>.
+          Endereço da API: <code className="rounded bg-slate-100 px-1 break-all">{endereco()}</code>. O manual com os exemplos está no repositório do Flow, em <code className="rounded bg-slate-100 px-1">docs/API-ENTREGAS.md</code>.
         </p>
       </div>
       <NovaChave
