@@ -891,7 +891,7 @@ test('Conexão com a API do FarmaERP: avulsa, posts e telas buscam os produtos d
     await sql(`UPDATE integracoes_farmaerp SET api_url = $2 WHERE empresa_id = $1`, [outra.emp.id, `http://localhost:${PORTA}`]);
     await page.context().clearCookies();
     await page.goto('/');
-    await page.evaluate(() => localStorage.clear());
+    await page.evaluate(() => { localStorage.clear(); localStorage.setItem('flow.menu-travado', '1'); });
     await entrar(page, outra.emp.adminEmail, outra.emp.adminSenha);
     expect(erros.filter((x) => !x.includes('401'))).toEqual([]);
     erros.length = 0; // os 401 são da sessão anterior, encerrada na troca de usuário

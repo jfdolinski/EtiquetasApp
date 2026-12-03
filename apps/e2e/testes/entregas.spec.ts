@@ -185,7 +185,7 @@ test('Site: super-admin aprova e confirma a compra; a empresa marca o ponto e vÃ
   // Empresa: marca o ponto clicando no mapa e vÃª o entregador.
   const emp = await criarEmpresa(tokenSuper);
   await page.context().clearCookies();
-  await page.evaluate(() => localStorage.clear());
+  await page.evaluate(() => { localStorage.clear(); localStorage.setItem('flow.menu-travado', '1'); });
   await entrar(page, emp.adminEmail, emp.adminSenha);
   await page.getByRole('link', { name: 'Entregas' }).click();
   await page.getByRole('tab', { name: 'Mapa' }).click();

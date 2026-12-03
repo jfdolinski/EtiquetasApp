@@ -1,5 +1,6 @@
 import { useQuery } from '@tanstack/react-query';
-import { Link, NavLink, Outlet } from 'react-router';
+import { useEffect, useRef, useState } from 'react';
+import { Link, NavLink, Outlet, useLocation } from 'react-router';
 import { formatarCnpj, type CadastrosPendentes, type CodigoPermissao, type EmpresaResumo } from '@etiquetas/shared';
 import { api } from '../api';
 import { useAuth } from '../auth';
@@ -122,9 +123,64 @@ function usePendencias(): Record<string, number> {
   };
 }
 
+const CHAVE_TRAVADO = 'flow.menu-travado';
+
+function lerTravado(): boolean {
+  try {
+    return localStorage.getItem(CHAVE_TRAVADO) === '1';
+  } catch {
+    return false;
+  }
+}
+
+/** Menu lateral recolhido numa faixa: abre com o mouse, toque ou teclado, e pode ser travado aberto (guardado no navegador). */
+function useMenuLateral() {
+  const [travado, setTravado] = useState(lerTravado);
+  const [aberto, setAberto] = useState(false);
+  const barra = useRef<HTMLElement>(null);
+  const espera = useRef<number | undefined>(undefined);
+  const agendar = (valor: boolean, ms: number) => {
+    window.clearTimeout(espera.current);
+    espera.current = window.setTimeout(() => setAberto(valor), ms);
+  };
+  const definir = (valor: boolean) => {
+    window.clearTimeout(espera.current);
+    setAberto(valor);
+  };
+  useEffect(() => () => window.clearTimeout(espera.current), []);
+  useEffect(() => {
+    if (!aberto || travado) return;
+    const tecla = (e: KeyboardEvent) => e.key === 'Escape' && setAberto(false);
+    const fora = (e: PointerEvent) => !barra.current?.contains(e.target as Node) && setAberto(false);
+    window.addEventListener('keydown', tecla);
+    window.addEventListener('pointerdown', fora);
+    return () => {
+      window.removeEventListener('keydown', tecla);
+      window.removeEventListener('pointerdown', fora);
+    };
+  }, [aberto, travado]);
+  const alternarTrava = () => {
+    const novo = !travado;
+    setTravado(novo);
+    definir(!novo);
+    try {
+      localStorage.setItem(CHAVE_TRAVADO, novo ? '1' : '0');
+    } catch {
+      // Sem armazenamento, vale só até recarregar.
+    }
+  };
+  // Os mapas só se ajustam à largura nova com o evento de resize.
+  useEffect(() => {
+    window.dispatchEvent(new Event('resize'));
+  }, [travado]);
+  return { barra, travado, aberto: travado || aberto, agendar, definir, alternarTrava };
+}
+
 export function Layout() {
   const { usuario, sair, pode } = useAuth();
   const pendencias = usePendencias();
+  const menu = useMenuLateral();
+  const { pathname } = useLocation();
   if (!usuario) return null;
 
   const itens = MENU.filter((i) => (i.superAdmin ? usuario.superAdmin : !i.permissao || pode(i.permissao)));
@@ -136,10 +192,57 @@ export function Layout() {
     return lista;
   }, []);
 
+  const atual = itens.find((i) => i.para === pathname) ?? itens.find((i) => i.para !== '/' && pathname.startsWith(`${i.para}/`));
+  const totalPendencias = itens.reduce((n, i) => n + (pendencias[i.para] ?? 0), 0);
+
   return (
     <div className="flex min-h-screen flex-col md:flex-row">
-      <aside className="bg-grafite text-slate-300 md:sticky md:top-0 md:h-screen md:w-64 md:shrink-0 md:overflow-y-auto">
-        <div className="px-5 pt-5 pb-4">
+      <div className={`md:shrink-0 ${menu.travado ? 'md:w-64' : 'md:w-14'}`}>
+      <aside
+        ref={menu.barra}
+        data-testid="barra-lateral"
+        onPointerEnter={(e) => e.pointerType === 'mouse' && menu.agendar(true, 120)}
+        onPointerLeave={(e) => e.pointerType === 'mouse' && menu.agendar(false, 300)}
+        onBlur={(e) => e.relatedTarget && !e.currentTarget.contains(e.relatedTarget) && menu.definir(false)}
+        className={`bg-grafite text-slate-300 md:fixed md:inset-y-0 md:left-0 md:z-40 md:overflow-x-hidden md:transition-[width] md:duration-150 ${menu.aberto ? 'md:w-64 md:overflow-y-auto' : 'md:w-14 md:overflow-y-hidden'} ${menu.aberto && !menu.travado ? 'md:shadow-2xl' : ''}`}
+      >
+        {!menu.aberto && (
+          <button
+            type="button"
+            aria-label="Abrir menu"
+            aria-expanded={false}
+            onClick={(e) => {
+              menu.definir(true);
+              // Pelo teclado, o foco segue para o menu que abriu.
+              if (e.detail === 0) requestAnimationFrame(() => menu.barra.current?.querySelector<HTMLElement>('nav a')?.focus());
+            }}
+            className="absolute inset-0 hidden w-14 flex-col items-center gap-5 pt-5 hover:bg-grafite-claro md:flex"
+          >
+            <img src="/favicon.svg" alt="" className="h-8 w-8" />
+            <span className="relative">
+              <svg viewBox="0 0 24 24" className="h-6 w-6" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" aria-hidden="true">
+                <path d="M4 7h16M4 12h16M4 17h16" />
+              </svg>
+              {totalPendencias > 0 && <span className="absolute -top-1 -right-1 h-2.5 w-2.5 rounded-full bg-blue-600" title="Há itens aguardando no menu" />}
+            </span>
+            {atual && <span className="font-display text-sm font-semibold text-white [writing-mode:vertical-rl]">{atual.rotulo}</span>}
+          </button>
+        )}
+        <div className={`md:w-64 ${menu.aberto ? '' : 'md:invisible'}`}>
+        <div className="relative px-5 pt-5 pb-4">
+          <button
+            type="button"
+            onClick={menu.alternarTrava}
+            aria-pressed={menu.travado}
+            aria-label="Travar menu aberto"
+            title={menu.travado ? 'Destravar: o menu volta a recolher' : 'Travar o menu aberto'}
+            className={`absolute top-5 right-3 hidden rounded-md p-1.5 hover:bg-grafite-claro hover:text-white md:block ${menu.travado ? 'text-white' : 'text-slate-400'}`}
+          >
+            <svg viewBox="0 0 24 24" className="h-5 w-5" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
+              <rect x="5" y="11" width="14" height="9" rx="2" fill={menu.travado ? 'currentColor' : 'none'} />
+              <path d={menu.travado ? 'M8 11V8a4 4 0 0 1 8 0v3' : 'M8 11V8a4 4 0 0 1 7.5-2'} />
+            </svg>
+          </button>
           <div className="flex items-center gap-2.5 font-display text-xl font-extrabold tracking-tight text-white">
             <img src="/favicon.svg" alt="" className="h-8 w-8" />
             Flow
@@ -157,6 +260,7 @@ export function Layout() {
                   key={i.para}
                   to={i.para}
                   end={i.para === '/'}
+                  onClick={() => menu.definir(false)}
                   className={({ isActive }) =>
                     `flex items-center whitespace-nowrap px-3 py-1.5 font-display text-[0.9rem] font-medium md:my-px ${isActive ? 'etiqueta-ativa' : 'rounded-md text-slate-300 hover:bg-grafite-claro hover:text-white'}`
                   }
@@ -170,7 +274,9 @@ export function Layout() {
             </div>
           ))}
         </nav>
+        </div>
       </aside>
+      </div>
 
       <div className="flex min-w-0 flex-1 flex-col">
         <header className="flex flex-wrap items-center justify-end gap-3 border-b border-slate-200 bg-white px-4 py-2.5 sm:px-8">

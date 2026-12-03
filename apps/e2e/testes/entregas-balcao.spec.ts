@@ -177,6 +177,21 @@ test('Site: relatório, etiqueta de coleta e conversa na chamada', async ({ page
   await (await popup).close();
   await expect(page.getByTestId('etiqueta-coleta')).toContainText('Etiqueta impressa');
   await page.screenshot({ path: 'test-results/chamada-conversa-etiqueta.png' });
+  // A janela cabe em qualquer tela: título e fechar sempre visíveis, nada para os lados, e o fim alcançável rolando.
+  const janela = page.getByRole('dialog');
+  for (const [width, height] of [[1920, 910], [1536, 730], [1366, 600], [1024, 700], [768, 1024], [375, 667], [844, 390]]) {
+    await page.setViewportSize({ width, height });
+    const caixa = (await janela.boundingBox())!;
+    expect(caixa.y, `${width}x${height}`).toBeGreaterThanOrEqual(0);
+    expect(caixa.y + caixa.height, `${width}x${height}`).toBeLessThanOrEqual(height + 1);
+    expect(caixa.x + caixa.width).toBeLessThanOrEqual(width + 1);
+    await expect(page.getByRole('button', { name: 'Fechar' })).toBeInViewport({ ratio: 1 });
+    expect(await janela.evaluate((d) => [...d.children].some((x) => x.scrollWidth > x.clientWidth + 1)), `${width} sem rolagem lateral`).toBe(false);
+    await page.screenshot({ path: `test-results/chamada-${width}.png` });
+    await page.getByTestId('historico-chamada').locator('li').last().scrollIntoViewIfNeeded();
+    await expect(page.getByTestId('historico-chamada').locator('li').last()).toBeInViewport();
+  }
+  await page.setViewportSize({ width: 1400, height: 1000 });
   await page.keyboard.press('Escape');
   await page.getByRole('tab', { name: 'Relatório' }).click();
   await expect(page.getByTestId('relatorio-numeros')).toContainText('Chamadas');

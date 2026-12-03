@@ -34,7 +34,12 @@ export default defineConfig({
   timeout: 60_000,
   retries: process.env.CI ? 1 : 0,
   reporter: [['list']],
-  use: { baseURL: 'http://localhost:5173', trace: 'retain-on-failure' },
+  use: {
+    baseURL: 'http://localhost:5173',
+    trace: 'retain-on-failure',
+    // Menu travado aberto: os testes clicam nele. Recolhido, quem testa é o menu-lateral.spec.ts.
+    storageState: { cookies: [], origins: [{ origin: 'http://localhost:5173', localStorage: [{ name: 'flow.menu-travado', value: '1' }] }] },
+  },
   webServer: [
     {
       command: 'corepack pnpm --filter @etiquetas/shared build && corepack pnpm --filter @etiquetas/api exec prisma migrate deploy && corepack pnpm --filter @etiquetas/api build && node ../api/dist/main.js',

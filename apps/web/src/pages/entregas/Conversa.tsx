@@ -12,7 +12,7 @@ export function ConversaDaChamada({ chamadaId, gerencia }: { chamadaId: string; 
   const chave = ['conversa', chamadaId];
   const { data, error } = useQuery({ queryKey: chave, queryFn: () => api<Conversa>(`/entregas/chamadas/${chamadaId}/mensagens`), refetchInterval: 8_000 });
   const [texto, setTexto] = useState('');
-  const fim = useRef<HTMLDivElement>(null);
+  const lista = useRef<HTMLDivElement>(null);
   const enviar = useMutation({
     mutationFn: () => api<Conversa>(`/entregas/chamadas/${chamadaId}/mensagens`, { metodo: 'POST', corpo: { texto } }),
     onSuccess: (c) => {
@@ -22,9 +22,9 @@ export function ConversaDaChamada({ chamadaId, gerencia }: { chamadaId: string; 
     },
   });
   const n = data?.mensagens.length ?? 0;
-  // Entre chaves: no Chrome novo scrollIntoView devolve uma promessa, e o React a tomaria por função de limpeza.
+  // Rola só a conversa (scrollIntoView rolaria também a janela, escondendo o topo dela).
   useEffect(() => {
-    fim.current?.scrollIntoView({ block: 'nearest' });
+    if (lista.current) lista.current.scrollTop = lista.current.scrollHeight;
   }, [n]);
   const aoEnviar = (e: FormEvent) => {
     e.preventDefault();
@@ -34,7 +34,7 @@ export function ConversaDaChamada({ chamadaId, gerencia }: { chamadaId: string; 
   return (
     <div className="rounded-xl border border-slate-200" data-testid="conversa">
       <div className="border-b border-slate-200 px-3 py-2 text-sm font-semibold">Conversa com o entregador</div>
-      <div className="max-h-56 space-y-2 overflow-y-auto px-3 py-2 text-sm">
+      <div ref={lista} className="max-h-56 space-y-2 overflow-y-auto px-3 py-2 text-sm">
         {error && <Alerta>{error.message}</Alerta>}
         {n === 0 && <p className="text-slate-500">Nenhuma mensagem. O que você escrever aparece no app do entregador.</p>}
         {data?.mensagens.map((m) => (
@@ -47,7 +47,6 @@ export function ConversaDaChamada({ chamadaId, gerencia }: { chamadaId: string; 
             </div>
           </div>
         ))}
-        <div ref={fim} />
       </div>
       {gerencia && data?.podeEscrever && (
         <form onSubmit={aoEnviar} className="flex gap-2 border-t border-slate-200 p-2">

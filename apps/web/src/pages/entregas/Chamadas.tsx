@@ -475,11 +475,11 @@ function DetalheChamada({ id, mapa, gerencia, aoFechar }: { id: string; mapa: Co
   const finalizada = c?.situacao === 'CONCLUIDA' || c?.situacao === 'CANCELADA';
 
   return (
-    <Modal titulo={c ? `Chamada ${c.numero} · ${ROTULO_TIPO_CHAMADA[c.tipo]}` : 'Chamada'} aberto aoFechar={aoFechar} largo>
+    <Modal titulo={c ? `Chamada ${c.numero} · ${ROTULO_TIPO_CHAMADA[c.tipo]}` : 'Chamada'} aberto aoFechar={aoFechar} amplo>
       {error && <Alerta>{error.message}</Alerta>}
       {c && (
-        <div className="grid gap-5 lg:grid-cols-[1fr_1fr]">
-          <div className="space-y-4 text-sm">
+        <div className="grid items-start gap-5 lg:grid-cols-2 xl:grid-cols-[minmax(0,5fr)_minmax(0,5fr)_minmax(0,4fr)]">
+          <div className="min-w-0 space-y-4 text-sm wrap-break-word lg:row-span-2 xl:row-span-1">
             <div className="flex flex-wrap items-center gap-3">
               <Selo cor={COR_SITUACAO[c.situacao]}>{ROTULO_SITUACAO_CHAMADA[c.situacao]}</Selo>
               <span className="font-semibold" title="O que o entregador recebe">{formatarCentavos(c.valorCentavos)}</span>
@@ -701,8 +701,8 @@ function DetalheChamada({ id, mapa, gerencia, aoFechar }: { id: string; mapa: Co
               </div>
             )}
           </div>
-          <div className="space-y-3">
-            <MapaEntregadores config={mapa} base={null} raioKm={1} marcas={marcas} linha={rastro.data ?? []} altura={320} />
+          <div className="min-w-0 space-y-3">
+            <MapaEntregadores config={mapa} base={null} raioKm={1} marcas={marcas} linha={rastro.data ?? []} altura="clamp(200px, 36vh, 360px)" />
             {c.fotos.filter((f) => f !== 'OCORRENCIA').length > 0 && (
               <div className="flex flex-wrap gap-2 text-sm" data-testid="fotos-chamada">
                 {c.fotos
@@ -715,17 +715,17 @@ function DetalheChamada({ id, mapa, gerencia, aoFechar }: { id: string; mapa: Co
               </div>
             )}
             {c.entregador && <ConversaDaChamada chamadaId={c.id} gerencia={gerencia} />}
-            <div>
+          </div>
+          <div className="min-w-0">
               <div className="mb-1 text-sm font-medium">Histórico</div>
-              <ol className="space-y-1 text-sm">
+              <ol className="space-y-1 text-sm" data-testid="historico-chamada">
                 {[...c.historico].reverse().map((h, i) => (
                   <li key={i} className="flex gap-2">
                     <span className="whitespace-nowrap text-xs text-slate-400">{new Date(h.em).toLocaleTimeString('pt-BR')}</span>
-                    <span>{h.texto}</span>
+                    <span className="min-w-0 wrap-break-word">{h.texto}</span>
                   </li>
                 ))}
               </ol>
-            </div>
           </div>
         </div>
       )}

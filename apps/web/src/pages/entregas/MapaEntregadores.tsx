@@ -31,7 +31,7 @@ export function MapaEntregadores({
   linha?: Ponto[];
   areas?: { lat: number; lon: number; raioMetros: number; cor: string; opacidade: number; rotulo: string }[];
   aoClicar?: (p: Ponto) => void;
-  altura?: number;
+  altura?: number | string;
 }) {
   const elemento = useRef<HTMLDivElement>(null);
   const mapa = useRef<L.Map | null>(null);

@@ -57,12 +57,15 @@ export function Modal({
   aoFechar,
   children,
   largo = false,
+  amplo = false,
 }: {
   titulo: string;
   aberto: boolean;
   aoFechar: () => void;
   children: ReactNode;
   largo?: boolean;
+  /** Usa quase toda a largura da tela, para conteúdo em várias colunas. */
+  amplo?: boolean;
 }) {
   useEffect(() => {
     if (!aberto) return;
@@ -73,15 +76,16 @@ export function Modal({
 
   if (!aberto) return null;
   return (
-    <div className="fixed inset-0 z-50 flex items-start justify-center overflow-y-auto bg-slate-950/50 p-4 sm:items-center">
-      <div role="dialog" aria-modal="true" aria-label={titulo} className={`w-full ${largo ? 'max-w-5xl' : 'max-w-lg'} rounded-xl bg-white shadow-2xl`}>
-        <div className="flex items-center justify-between border-b border-slate-200 px-5 py-3">
-          <h2 className="text-lg font-bold">{titulo}</h2>
+    // A janela nunca passa da altura da tela: o título fica fixo e só o conteúdo rola.
+    <div className="fixed inset-0 z-50 flex items-start justify-center bg-slate-950/50 p-2 sm:items-center sm:p-4">
+      <div role="dialog" aria-modal="true" aria-label={titulo} className={`flex max-h-full w-full ${amplo ? 'max-w-[100rem]' : largo ? 'max-w-5xl' : 'max-w-lg'} flex-col overflow-hidden rounded-xl bg-white shadow-2xl`}>
+        <div className="flex shrink-0 items-center justify-between gap-3 border-b border-slate-200 px-4 py-3 sm:px-5">
+          <h2 className="min-w-0 text-lg font-bold wrap-break-word">{titulo}</h2>
           <button type="button" onClick={aoFechar} className="rounded p-1 text-slate-500 hover:bg-slate-100" aria-label="Fechar">
             ✕
           </button>
         </div>
-        <div className="px-5 py-4">{children}</div>
+        <div className="min-h-0 overflow-y-auto overscroll-contain px-4 py-4 sm:px-5">{children}</div>
       </div>
     </div>
   );
