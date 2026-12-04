@@ -30,6 +30,9 @@ import {
   type SituacaoEntregador,
   type TipoDocumentoEntregador,
   type TipoVeiculo,
+  empresasNoRaio,
+  regrasVigentes,
+  type EmpresaNoRaio,
 } from '@etiquetas/shared';
 import { hashDoToken } from '../auth/conta.service';
 import { Publico } from '../auth/decorators';
@@ -354,7 +357,36 @@ export class EntregadoresService implements OnApplicationBootstrap, OnModuleDest
     });
     const trabalho = await this.deTrabalho(id, true);
     for (const chamadaId of trabalho.chamadaIds) await this.chamadas.gravarRastro(chamadaId, dto, agora).catch(() => undefined);
+    // Perto do lugar da vez: o "cheguei" é marcado sozinho (o app vê na consulta seguinte).
+    await this.chamadas.chegarPelaLocalizacao(id, trabalho.chamadaIds, dto).catch(() => undefined);
     return { online: true, aviso: null, saldoDiarias: await saldo(), ...trabalho };
+  }
+
+  /**
+   * Início do app: as empresas que podem chamar o entregador onde ele está (última posição enviada),
+   * sem as que o bloquearam nem as que só chamam preferidos, e só empresas liberadas.
+   */
+  async empresasPerto(id: string): Promise<EmpresaNoRaio[]> {
+    const e = await this.prisma.entregador.findUniqueOrThrow({ where: { id }, select: { lat: true, lon: true, empresas: { select: { empresaId: true, bloqueado: true, preferido: true } } } });
+    if (e.lat == null || e.lon == null) return [];
+    const marca = new Map(e.empresas.map((x) => [x.empresaId, x]));
+    const cfgs = await this.prisma.configuracaoEntregas.findMany({
+      where: { baseLat: { not: null }, baseLon: { not: null }, empresa: { ativa: true, statusAssinatura: { in: ['ATIVA', 'CARENCIA'] } } },
+      select: { empresaId: true, baseLat: true, baseLon: true, raioAtendimentoKm: true, direcionamento: true, empresa: { select: { nomeFantasia: true, razaoSocial: true } } },
+      take: 2000,
+    });
+    return empresasNoRaio(
+      { lat: e.lat, lon: e.lon },
+      cfgs.map((c) => ({
+        id: c.empresaId,
+        nome: c.empresa.nomeFantasia || c.empresa.razaoSocial,
+        base: { lat: c.baseLat!, lon: c.baseLon! },
+        raioAtendimentoKm: c.raioAtendimentoKm,
+        regras: regrasVigentes(c.direcionamento),
+        bloqueado: marca.get(c.empresaId)?.bloqueado ?? false,
+        preferido: marca.get(c.empresaId)?.preferido ?? false,
+      })),
+    ).slice(0, 30);
   }
 
   /** O aviso de posição leva a oferta pendente: sem Firebase, é assim que o app fica sabendo. */
@@ -468,6 +500,11 @@ export class EntregadorAppController {
   @Get('eu')
   eu(@EntregadorAtual() e: { id: string }): Promise<PerfilEntregador> {
     return this.entregadores.perfil(e.id);
+  }
+
+  @Get('empresas-perto')
+  empresasPerto(@EntregadorAtual() e: { id: string }): Promise<EmpresaNoRaio[]> {
+    return this.entregadores.empresasPerto(e.id);
   }
 
   @Post('sair')

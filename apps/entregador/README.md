@@ -14,6 +14,10 @@ npm run web           # telas no navegador; localização só com a aba aberta, 
 npx expo export -p web   # build usado pelos testes de tela em apps/e2e (E2E_ENTREGADOR_URL)
 ```
 
+## Chamada no app
+
+O Início é o botão online (verde ligado, grafite desligado; tocar troca) e a lista das empresas que podem chamar o entregador onde ele está (`GET /entregador/empresas-perto`). Aceita a chamada, a tela mostra os quatro passos (ir à coleta, coletar, ir à entrega, entregar), a prévia do mapa (`MapaPrevia`: blocos do OpenStreetMap com o cabeçalho do app, linhas retas; tocar abre a navegação) e um quadro "Agora" com o lugar da vez e o que pedir. O "cheguei" é marcado pelo servidor com a posição de 20 s (GPS com precisão até 60 m, perto do lugar); o botão continua como reserva. Com o app aberto a tela não apaga (`expo-keep-awake`).
+
 ## Como o APK nasce
 
 O workflow **Aplicativo do entregador** (`.github/workflows/entregador.yml`) compila, instala num emulador, confere que abre e chega ao cadastro e publica uma Release `entregador-<versão>-<número>`.

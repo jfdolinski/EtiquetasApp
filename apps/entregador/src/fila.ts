@@ -73,7 +73,9 @@ export async function enviarGuardadas(api: Api): Promise<{ enviadas: number; rec
         enviadas++;
       } catch (erro) {
         if (semInternet(erro)) break;
-        recusas.push(`"${ROTULO_SITUACAO_CHAMADA[e.corpo.para]}" não foi aceita: ${(erro as Error).message}`);
+        // A chegada já foi marcada pela localização (o servidor faz isso sozinho): nada a avisar.
+        const chegada = e.corpo.para === 'NA_COLETA' || e.corpo.para === 'NO_DESTINO';
+        if (!(chegada && erro instanceof ErroApi && erro.status === 409)) recusas.push(`"${ROTULO_SITUACAO_CHAMADA[e.corpo.para]}" não foi aceita: ${(erro as Error).message}`);
       }
       lista = resto;
       gravar(lista);

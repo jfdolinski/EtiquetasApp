@@ -205,7 +205,7 @@ test('app do entregador: 10 telas', async ({ page, context }) => {
   await expect(page.getByText('Nova chamada')).toBeVisible({ timeout: 15_000 });
   await foto(page, 'entregador', '05-oferta');
   await page.getByRole('button', { name: 'Aceitar' }).click();
-  await expect(page.getByText('A caminho da coleta')).toBeVisible();
+  await expect(page.getByText('Vá até a coleta')).toBeVisible();
   await foto(page, 'entregador', '06-chamada');
   await page.getByRole('tab', { name: /Avisos/ }).click();
   await page.waitForTimeout(800);

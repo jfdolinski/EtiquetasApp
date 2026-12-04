@@ -19,6 +19,7 @@ import { comprimentoDaAssinatura, LIMITES_ASSINATURA, problemaNaAssinatura, PROP
 import { ROTULO_RESPONSAVEL_AVARIA, ROTULO_SITUACAO_AVARIA, ROTULO_TIPO_AVARIA } from './entregas-escala';
 import { ROTULO_SITUACAO_META } from './entregas-metas';
 import { CATEGORIAS_SUPORTE, problemaNaMensagemDeSuporte, problemaNoChamado, ROTULO_CATEGORIA_SUPORTE, ROTULO_SITUACAO_SUPORTE } from './suporte';
+import { quadroDoMapa } from './entregas-app';
 import { ESPERA_BLOCO_MINUTOS, ESTADOS_MAQUINA, ITENS_CHECKLIST, LIMITE_OBSERVACAO_CHECKLIST, problemaNoChecklist, ROTULO_ESTADO_MAQUINA } from './entregas-servico';
 
 /** O app do entregador só importa tipos daqui: as regras são copiadas em apps/entregador/src/regras.ts. */
@@ -80,5 +81,15 @@ describe('cópias do app do entregador', () => {
     for (const t of ['', 'oi', 'Não consigo entrar', 'x'.repeat(2001)]) expect(app.problemaNaMensagemDeSuporte(t)).toBe(problemaNaMensagemDeSuporte(t));
     for (const c of [{ categoria: 'APP', assunto: 'Erro', texto: 'Não abre o app' }, { categoria: 'X', assunto: 'Erro no app', texto: 'Não abre o app' }, { categoria: 'PAGAMENTO', assunto: 'Diária não caiu', texto: 'Paguei ontem' }, { categoria: 'OUTRO', assunto: 'y'.repeat(121), texto: 'texto longo' }])
       expect(app.problemaNoChamado(c)).toBe(problemaNoChamado(c));
+
+    // Prévia do mapa: mesmos blocos e mesma posição dos pontos.
+    const pontos = [{ lat: -23.55, lon: -46.63 }, { lat: -23.5614, lon: -46.6559 }, { lat: -23.54, lon: -46.62 }];
+    for (const [lista, l, a] of [[pontos, 360, 210], [pontos.slice(0, 1), 300, 200], [[], 300, 200]] as const) {
+      const x = quadroDoMapa([...lista], l, a);
+      const y = app.quadroDoMapa([...lista], l, a);
+      expect(y?.zoom).toBe(x?.zoom);
+      expect(y?.blocos).toEqual(x?.blocos);
+      for (const p of lista) expect(y?.projetar(p)).toEqual(x?.projetar(p));
+    }
   });
 });

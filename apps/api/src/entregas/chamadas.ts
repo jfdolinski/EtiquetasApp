@@ -6,6 +6,7 @@ import {
   ForbiddenException,
   Get,
   HttpCode,
+  HttpException,
   Injectable,
   Logger,
   NotFoundException,
@@ -127,6 +128,9 @@ import {
   type TipoChamada,
   type TipoVeiculo,
   enderecoDaBase,
+  chegadaPelaLocalizacao,
+  precisaoBoaParaChegar,
+  TEXTO_CHEGADA_AUTOMATICA,
 } from '@etiquetas/shared';
 import { Prisma } from '@prisma/client';
 import { EmpresaAtual, Publico, RequerPermissao, UsuarioAtual } from '../auth/decorators';
@@ -1075,7 +1079,25 @@ export class ChamadasService implements OnApplicationBootstrap, OnModuleDestroy 
   }
 
   /** Cada etapa confere o lugar (chegadas), a série (coleta de máquina) e o código (entrega). */
-  async avancar(entregadorId: string, chamadaId: string, dto: AvancarDto): Promise<ChamadaEntregador> {
+  /**
+   * Chegou perto do lugar da vez (posição do aviso de 20 s, GPS preciso): marca o "cheguei" sem o
+   * entregador tocar. As mesmas conferências do botão; longe ou qualquer recusa não faz nada.
+   */
+  async chegarPelaLocalizacao(entregadorId: string, chamadaIds: string[], p: { lat: number; lon: number; precisao?: number | null }): Promise<void> {
+    if (!chamadaIds.length || !precisaoBoaParaChegar(p.precisao)) return;
+    const lista = await this.prisma.chamadaEntrega.findMany({ where: { id: { in: chamadaIds }, entregadorId, situacao: { in: ['ACEITA', 'COLETADA'] } }, select: { id: true, situacao: true } });
+    for (const c of lista) {
+      const para = chegadaPelaLocalizacao(c.situacao as SituacaoChamada);
+      if (!para) continue;
+      try {
+        await this.avancar(entregadorId, c.id, { para, lat: p.lat, lon: p.lon, precisao: p.precisao ?? null, simulada: false } as AvancarDto, { pelaLocalizacao: true });
+      } catch (e) {
+        if (!(e instanceof HttpException)) this.log.warn(`Chegada pela localização da chamada ${c.id}: ${(e as Error).message}`);
+      }
+    }
+  }
+
+  async avancar(entregadorId: string, chamadaId: string, dto: AvancarDto, opcoes: { pelaLocalizacao?: boolean } = {}): Promise<ChamadaEntregador> {
     const c = await this.prisma.chamadaEntrega.findFirst({ where: { id: chamadaId, entregadorId }, include: { paradas: { orderBy: { ordem: 'asc' } } } });
     if (!c) throw new NotFoundException('Chamada não encontrada.');
     const etapa = PROXIMA_ETAPA[c.situacao as SituacaoChamada];
@@ -1188,6 +1210,7 @@ export class ChamadasService implements OnApplicationBootstrap, OnModuleDestroy 
       if (assinada) texto = `${texto.replace(/\.$/, '')}. Recebido por ${assinada.recebedor}${modo === 'JUNTO_AO_CODIGO' ? ' (assinou)' : ''}.`;
     }
     texto = comEspera(texto);
+    if (opcoes.pelaLocalizacao) texto = `${texto.replace(/\.$/, '')} ${TEXTO_CHEGADA_AUTOMATICA}.`;
     const foto = dto.foto ? imagemDoDataUrl(dto.foto, 'A foto') : null;
 
     let ultima = true;

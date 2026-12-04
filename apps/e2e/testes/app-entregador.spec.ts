@@ -104,6 +104,20 @@ test('chamada pelo app: a oferta aparece, aceita, cumpre as etapas e conclui com
   await page.getByLabel('Senha').fill('SenhaEntregador1');
   await page.getByRole('button', { name: 'Entrar' }).click();
   await expect(page.getByText('Você está online')).toBeVisible();
+  // O botão é a situação; embaixo, as empresas que podem chamá-lo onde ele está (a da Sé, entre elas).
+  await expect(page.getByRole('button', { name: /Você está online. Toque para ficar offline/ })).toBeVisible();
+  await expect(page.getByText(/Empresas que podem te chamar aqui \(\d+\)/)).toBeVisible();
+  // O banco dos testes tem muitas empresas no mesmo ponto: vêm as 30 mais perto, todas dentro do raio delas.
+  const perto = (await pedir('GET', '/entregador/empresas-perto', { token: ent.token })).j as { id: string; metros: number; raioKm: number }[];
+  expect(perto.length).toBeGreaterThan(0);
+  expect(perto.length).toBeLessThanOrEqual(30);
+  for (const x of perto) expect(x.metros).toBeLessThanOrEqual(x.raioKm * 1000);
+  // A empresa que bloqueou o entregador some da lista.
+  const primeira = perto[0].id;
+  await sql(`INSERT INTO entregadores_empresa (id, empresa_id, entregador_id, bloqueado, atualizado_em) VALUES (gen_random_uuid(), $1, $2, true, now())`, [primeira, ent.id]);
+  expect(((await pedir('GET', '/entregador/empresas-perto', { token: ent.token })).j as { id: string }[]).some((x) => x.id === primeira)).toBe(false);
+  await sql(`DELETE FROM entregadores_empresa WHERE empresa_id = $1 AND entregador_id = $2`, [primeira, ent.id]);
+  await page.screenshot({ path: 'test-results/app-entregador-inicio.png' });
 
   // A empresa abre e oferece; com o app aberto, a oferta aparece em até 5 s.
   const ch = await pedir('POST', '/entregas/chamadas', {
@@ -117,18 +131,28 @@ test('chamada pelo app: a oferta aparece, aceita, cumpre as etapas e conclui com
   await page.getByRole('button', { name: 'Aceitar' }).click();
 
   // Etapas: chega na coleta (perto da Sé), coleta, vai ao destino e conclui com o código.
-  await expect(page.getByText('A caminho da coleta')).toBeVisible();
+  await expect(page.getByText('Vá até a coleta')).toBeVisible();
   await expect(page.getByText('Avenida Paulista, 1578, Bela Vista, São Paulo')).toBeVisible();
-  await context.setGeolocation({ latitude: SE.lat, longitude: SE.lon, accuracy: 10 });
-  await page.getByRole('button', { name: 'Cheguei na coleta' }).click();
-  await expect(page.getByText('No local da coleta')).toBeVisible();
+  await expect(page.getByText('Ao chegar perto, o app marca a chegada sozinho')).toBeVisible();
+  await expect(page.getByRole('button', { name: /Mapa da chamada/ })).toBeVisible();
+  await page.screenshot({ path: 'test-results/app-entregador-a-caminho.png' });
+  // Chegou: a posição que o app manda já marca o "cheguei" (sem tocar no botão); GPS impreciso não marca.
+  // O GPS do navegador fica impreciso: só a posição mandada aqui marca a chegada (sem corrida com o app).
+  await context.setGeolocation({ latitude: SE.lat, longitude: SE.lon, accuracy: 100 });
+  expect((await pedir('POST', '/entregador/posicao', { token: ent.token, corpo: { ...SE, precisao: 200 } })).status).toBe(200);
+  expect((await pedir('GET', `/entregas/chamadas/${ch.j.id}`, { token: emp.adminToken })).j.situacao).toBe('ACEITA');
+  expect((await pedir('POST', '/entregador/posicao', { token: ent.token, corpo: { ...SE, precisao: 10 } })).status).toBe(200);
+  const marcada = (await pedir('GET', `/entregas/chamadas/${ch.j.id}`, { token: emp.adminToken })).j;
+  expect(marcada.situacao).toBe('NA_COLETA');
+  expect(JSON.stringify(marcada.historico)).toContain('(marcado pela localização)');
+  await expect(page.getByText('Pegue o pedido')).toBeVisible({ timeout: 10_000 });
   await page.getByRole('button', { name: 'Coletei' }).click();
-  await expect(page.getByText('A caminho do destino')).toBeVisible();
+  await expect(page.getByText('Vá até a entrega')).toBeVisible();
   await page.getByRole('button', { name: 'Cheguei no destino' }).click();
   await expect(page.getByText('Você ainda não está no destino.')).toBeVisible();
-  await context.setGeolocation({ latitude: PAULISTA.lat, longitude: PAULISTA.lon, accuracy: 10 });
+  await context.setGeolocation({ latitude: PAULISTA.lat, longitude: PAULISTA.lon, accuracy: 100 });
   await page.getByRole('button', { name: 'Cheguei no destino' }).click();
-  await expect(page.getByText('No destino', { exact: true })).toBeVisible();
+  await expect(page.getByText('Entregue ao cliente')).toBeVisible();
   await page.screenshot({ path: 'test-results/app-entregador-destino.png' });
   const codigo = (await pedir('GET', `/entregas/chamadas/${ch.j.id}`, { token: emp.adminToken })).j.codigoConfirmacao as string;
   await page.getByLabel('Código do destinatário').fill(codigo);
@@ -167,16 +191,16 @@ test('sem internet: o app guarda as etapas e envia sozinho quando a conexão vol
   await pedir('POST', `/entregas/chamadas/${ch.j.id}/oferecer`, { token: emp.adminToken, corpo: { entregadorId: ent.id } });
   await expect(page.getByText('Nova chamada')).toBeVisible({ timeout: 10_000 });
   await page.getByRole('button', { name: 'Aceitar' }).click();
-  await expect(page.getByText('A caminho da coleta')).toBeVisible();
+  await expect(page.getByText('Vá até a coleta')).toBeVisible();
 
   // Sem internet: chega e coleta; as duas etapas ficam no celular e a tela segue.
-  await context.setGeolocation({ latitude: SE.lat, longitude: SE.lon, accuracy: 10 });
+  await context.setGeolocation({ latitude: SE.lat, longitude: SE.lon, accuracy: 100 });
   await context.setOffline(true);
   await page.getByRole('button', { name: 'Cheguei na coleta' }).click();
-  await expect(page.getByText('No local da coleta')).toBeVisible();
+  await expect(page.getByText('Pegue o pedido')).toBeVisible();
   await expect(page.getByText(/Sem internet: uma etapa guardada/)).toBeVisible();
   await page.getByRole('button', { name: 'Coletei' }).click();
-  await expect(page.getByText('A caminho do destino')).toBeVisible();
+  await expect(page.getByText('Vá até a entrega')).toBeVisible();
   await expect(page.getByText(/Sem internet: 2 etapas guardadas/)).toBeVisible();
   await page.screenshot({ path: 'test-results/app-entregador-sem-internet.png' });
   expect((await pedir('GET', `/entregas/chamadas/${ch.j.id}`, { token: emp.adminToken })).j.situacao).toBe('ACEITA');
@@ -185,7 +209,7 @@ test('sem internet: o app guarda as etapas e envia sozinho quando a conexão vol
   await context.setOffline(false);
   await expect.poll(async () => (await pedir('GET', `/entregas/chamadas/${ch.j.id}`, { token: emp.adminToken })).j.situacao, { timeout: 20_000 }).toBe('COLETADA');
   await expect(page.getByText(/Sem internet:/)).toHaveCount(0, { timeout: 10_000 });
-  await expect(page.getByText('A caminho do destino')).toBeVisible();
+  await expect(page.getByText('Vá até a entrega')).toBeVisible();
   expect(erros).toEqual([]);
   await sql(`UPDATE chamadas_entrega SET situacao = 'CANCELADA' WHERE id = $1`, [ch.j.id]);
   await sql(`UPDATE entregadores SET online = false WHERE id = $1`, [ent.id]);
@@ -229,7 +253,7 @@ test('duas chamadas ao mesmo tempo, assinatura de quem recebe e o guia da bateri
   await pedir('POST', `/entregas/chamadas/${a.id}/oferecer`, { token: emp.adminToken, corpo: { entregadorId: ent.id } });
   await expect(page.getByText('Nova chamada')).toBeVisible({ timeout: 10_000 });
   await page.getByRole('button', { name: 'Aceitar' }).click();
-  await expect(page.getByText('A caminho da coleta')).toBeVisible();
+  await expect(page.getByText('Vá até a coleta')).toBeVisible();
   // A segunda oferta aparece por cima da chamada em andamento.
   await pedir('POST', `/entregas/chamadas/${b.id}/oferecer`, { token: emp.adminToken, corpo: { entregadorId: ent.id } });
   await expect(page.getByText('Nova chamada')).toBeVisible({ timeout: 10_000 });
@@ -239,10 +263,10 @@ test('duas chamadas ao mesmo tempo, assinatura de quem recebe e o guia da bateri
 
   // Cumpre a primeira até o destino; a assinatura entra no lugar do código.
   await page.getByRole('tab', { name: `Chamada ${a.numero}` }).click();
-  await context.setGeolocation({ latitude: SE.lat, longitude: SE.lon, accuracy: 10 });
+  await context.setGeolocation({ latitude: SE.lat, longitude: SE.lon, accuracy: 100 });
   await page.getByRole('button', { name: 'Cheguei na coleta' }).click();
   await page.getByRole('button', { name: 'Coletei' }).click();
-  await context.setGeolocation({ latitude: PAULISTA.lat, longitude: PAULISTA.lon, accuracy: 10 });
+  await context.setGeolocation({ latitude: PAULISTA.lat, longitude: PAULISTA.lon, accuracy: 100 });
   await page.getByRole('button', { name: 'Cheguei no destino' }).click();
   await expect(page.getByText('Peça para quem recebe assinar:')).toBeVisible();
   await expect(page.getByLabel('Código do destinatário')).toHaveCount(0);
@@ -261,7 +285,7 @@ test('duas chamadas ao mesmo tempo, assinatura de quem recebe e o guia da bateri
   await expect.poll(async () => (await pedir('GET', `/entregas/chamadas/${a.id}`, { token: emp.adminToken })).j.situacao, { timeout: 10_000 }).toBe('CONCLUIDA');
   expect((await pedir('GET', `/entregas/chamadas/${a.id}`, { token: emp.adminToken })).j.fotos).toContain('ASSINATURA');
   // Sobra a segunda.
-  await expect(page.getByText('A caminho da coleta')).toBeVisible();
+  await expect(page.getByText('Vá até a coleta')).toBeVisible();
   await expect(page.getByRole('tab', { name: 'Chamada' })).toBeVisible();
   expect(erros).toEqual([]);
   await sql(`UPDATE chamadas_entrega SET situacao = 'CANCELADA' WHERE id = $1`, [b.id]);
@@ -274,7 +298,7 @@ test('pegar no balcão lendo a etiqueta, volumes na coleta e a conversa com a em
   const tokenSuper = await superToken();
   const emp = await empresaComBase(tokenSuper);
   const ent = await entregadorOnline(tokenSuper, SE, `Edu${randomUUID().slice(0, 4)} App Teste`);
-  await context.setGeolocation({ latitude: SE.lat, longitude: SE.lon, accuracy: 10 });
+  await context.setGeolocation({ latitude: SE.lat, longitude: SE.lon, accuracy: 100 });
   await page.setExtraHTTPHeaders({ 'x-forwarded-for': `10.82.${Math.floor(Math.random() * 250)}.${Math.floor(Math.random() * 250)}` });
   await page.goto('/');
   await page.getByLabel('Endereço do sistema').fill(new URL(API).origin);
@@ -287,12 +311,12 @@ test('pegar no balcão lendo a etiqueta, volumes na coleta e a conversa com a em
   await page.getByRole('button', { name: 'Pegar no balcão (ler etiqueta)' }).click();
   await page.getByLabel('Etiqueta de coleta').fill(ch.codigoColeta);
   await page.getByRole('button', { name: 'Pegar esta chamada' }).click();
-  await expect(page.getByText('No local da coleta')).toBeVisible();
+  await expect(page.getByText('Pegue o pedido')).toBeVisible();
   await pedir('POST', `/entregas/chamadas/${ch.id}/mensagens`, { token: emp.adminToken, corpo: { texto: 'São 2 sacolas, estão no caixa 3.' } });
   await page.getByLabel('Quantos volumes você está levando?').fill('2');
   await page.screenshot({ path: 'test-results/app-entregador-balcao.png' });
   await page.getByRole('button', { name: 'Coletei' }).click();
-  await expect(page.getByText('A caminho do destino')).toBeVisible();
+  await expect(page.getByText('Vá até a entrega')).toBeVisible();
   await expect(page.getByText('Levando 2 volumes.')).toBeVisible();
   await page.getByRole('button', { name: /Conversa com a empresa/ }).click();
   await expect(page.getByText('São 2 sacolas, estão no caixa 3.')).toBeVisible();
@@ -315,7 +339,7 @@ test('metas e bônus das empresas e o suporte do Flow pelo app', async ({ page, 
   const meta = await pedir('POST', '/entregas/metas', { token: emp.adminToken, corpo: { nome: `Meta app ${randomUUID().slice(0, 4)}`, inicio: new Date(agora - 3600_000).toISOString(), fim: new Date(agora + 2 * 86_400_000).toISOString(), minimoChamadas: 3, valorCentavos: 4500, faixa: null } });
   expect(meta.status, JSON.stringify(meta.j)).toBe(200);
   const nome = meta.j[0].nome as string;
-  await context.setGeolocation({ latitude: SE.lat, longitude: SE.lon, accuracy: 10 });
+  await context.setGeolocation({ latitude: SE.lat, longitude: SE.lon, accuracy: 100 });
   await page.setExtraHTTPHeaders({ 'x-forwarded-for': `10.83.${Math.floor(Math.random() * 250)}.${Math.floor(Math.random() * 250)}` });
   await page.goto('/');
   await page.getByLabel('Endereço do sistema').fill(new URL(API).origin);

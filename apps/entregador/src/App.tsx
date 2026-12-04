@@ -2,6 +2,7 @@ import { useCallback, useEffect, useMemo, useState } from 'react';
 import { ActivityIndicator, AppState, KeyboardAvoidingView, Linking, Platform, Pressable, StyleSheet, Text, View } from 'react-native';
 import { SafeAreaProvider, SafeAreaView } from 'react-native-safe-area-context';
 import { StatusBar } from 'expo-status-bar';
+import { activateKeepAwakeAsync, deactivateKeepAwake } from 'expo-keep-awake';
 import type { PerfilEntregador, SessaoEntregadorResposta } from '../../../packages/shared/src/entregas';
 import type { ChamadaEntregador, OfertaResumo } from '../../../packages/shared/src/entregas-chamadas';
 import { apagarSessao, clienteDa, ErroApi, gravarSessao, lerSessao, versaoDoApp, versaoPublicada, type Sessao } from './api';
@@ -79,12 +80,22 @@ export function App() {
   );
 }
 
+/** Com o app aberto, a tela não apaga (o Android volta ao normal quando o app sai da frente). */
+function useTelaAcesa() {
+  useEffect(() => {
+    if (Platform.OS === 'web') return;
+    void activateKeepAwakeAsync('flow-entregas').catch(() => undefined);
+    return () => void deactivateKeepAwake('flow-entregas').catch(() => undefined);
+  }, []);
+}
+
 function Principal({ sessao, perfilInicial, encerrar }: { sessao: Sessao; perfilInicial: PerfilEntregador | null; encerrar: (razao: string | null) => void }) {
   const api = useMemo(() => clienteDa(sessao, () => encerrar('Sua sessão terminou. Entre de novo.')), [sessao, encerrar]);
   const [perfil, setPerfil] = useState<PerfilEntregador | null>(perfilInicial);
   const [erro, setErro] = useState<string | null>(null);
   const [aba, setAba] = useState<Aba>('inicio');
   const [versaoNova, setVersaoNova] = useState<string | null>(null);
+  useTelaAcesa();
 
   const recarregar = useCallback(async () => {
     try {

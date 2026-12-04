@@ -8,6 +8,7 @@ import type { AssinaturaEntrega, TracoAssinatura } from '../../../packages/share
 import type { ResponsavelAvaria, SituacaoAvaria, TipoAvaria } from '../../../packages/shared/src/entregas-escala';
 import type { SituacaoMeta } from '../../../packages/shared/src/entregas-metas';
 import type { CategoriaSuporte, SituacaoSuporte } from '../../../packages/shared/src/suporte';
+import type { BlocoMapa, QuadroMapa } from '../../../packages/shared/src/entregas-app';
 
 export const TIPOS_VEICULO: TipoVeiculo[] = ['MOTO', 'CARRO', 'BICICLETA', 'A_PE'];
 export const ROTULO_VEICULO: Record<TipoVeiculo, string> = { MOTO: 'Moto', CARRO: 'Carro', BICICLETA: 'Bicicleta', A_PE: 'A pé' };
@@ -275,4 +276,47 @@ export function problemaNoChamado(c: { categoria: string; assunto: string; texto
   const a = (c.assunto ?? '').trim();
   if (a.length < 5 || a.length > 120) return 'Resuma o problema no título (de 5 a 120 letras).';
   return problemaNaMensagemDeSuporte(c.texto);
+}
+
+// Prévia do mapa (cópia de entregas-app.ts) ------------------------------------------------
+
+export const TAMANHO_BLOCO = 256;
+
+function mundo(lat: number, lon: number, zoom: number): { x: number; y: number } {
+  const escala = TAMANHO_BLOCO * 2 ** zoom;
+  const s = Math.sin((Math.max(-85, Math.min(85, lat)) * Math.PI) / 180);
+  return { x: ((lon + 180) / 360) * escala, y: (0.5 - Math.log((1 + s) / (1 - s)) / (4 * Math.PI)) * escala };
+}
+
+/** O maior zoom (até 17) em que todos os pontos cabem no quadro, com margem; os blocos que o cobrem. */
+export function quadroDoMapa(pontos: { lat: number; lon: number }[], largura: number, altura: number, margem = 36): QuadroMapa | null {
+  const validos = pontos.filter((p) => Number.isFinite(p.lat) && Number.isFinite(p.lon) && !(p.lat === 0 && p.lon === 0));
+  if (!validos.length || largura <= 0 || altura <= 0) return null;
+  let zoom = 17;
+  for (; zoom > 3; zoom--) {
+    const m = validos.map((p) => mundo(p.lat, p.lon, zoom));
+    const larg = Math.max(...m.map((p) => p.x)) - Math.min(...m.map((p) => p.x));
+    const alt = Math.max(...m.map((p) => p.y)) - Math.min(...m.map((p) => p.y));
+    if (larg <= largura - 2 * margem && alt <= altura - 2 * margem) break;
+  }
+  const m = validos.map((p) => mundo(p.lat, p.lon, zoom));
+  const centro = { x: (Math.max(...m.map((p) => p.x)) + Math.min(...m.map((p) => p.x))) / 2, y: (Math.max(...m.map((p) => p.y)) + Math.min(...m.map((p) => p.y))) / 2 };
+  const canto = { x: centro.x - largura / 2, y: centro.y - altura / 2 };
+  const total = 2 ** zoom;
+  const blocos: BlocoMapa[] = [];
+  for (let bx = Math.floor(canto.x / TAMANHO_BLOCO); bx * TAMANHO_BLOCO < canto.x + largura; bx++) {
+    for (let by = Math.floor(canto.y / TAMANHO_BLOCO); by * TAMANHO_BLOCO < canto.y + altura; by++) {
+      if (by < 0 || by >= total) continue;
+      const x = ((bx % total) + total) % total;
+      blocos.push({ url: `https://tile.openstreetmap.org/${zoom}/${x}/${by}.png`, x: bx * TAMANHO_BLOCO - canto.x, y: by * TAMANHO_BLOCO - canto.y });
+    }
+  }
+  return {
+    zoom,
+    blocos,
+    projetar: (p) => {
+      const w = mundo(p.lat, p.lon, zoom);
+      return { x: w.x - canto.x, y: w.y - canto.y };
+    },
+  };
 }
