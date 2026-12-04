@@ -246,6 +246,12 @@ export interface NovaChamada {
   valorDeclaradoCentavos?: number | null;
 }
 
+/** Texto da coleta quando ela sai da base: o ponto pode ter sido marcado sem o endereço escrito. */
+export function enderecoDaBase(base: { endereco?: string | null }): string {
+  const e = (base.endereco ?? '').trim();
+  return e.length >= 5 ? e : 'Ponto de partida da empresa';
+}
+
 export function problemaNaChamada(c: NovaChamada): string | null {
   if (!TIPOS_CHAMADA.includes(c.tipo)) return 'Escolha o tipo do serviço.';
   for (const [nome, p] of [['coleta', c.origem], ['destino', c.destino]] as const) {

@@ -25,6 +25,7 @@ import {
   type SituacaoPedidoErp,
   type ProblemaEntregaFarmaerp,
   comAvisoDeAproximado,
+  enderecoDaBase,
 } from '@etiquetas/shared';
 import { empresaBloqueada } from '../auth/acesso-empresa';
 import { EmpresaAtual, RequerPermissao, UsuarioAtual } from '../auth/decorators';
@@ -190,7 +191,7 @@ export class PedidosErpService implements OnApplicationBootstrap, OnModuleDestro
     const ponto = d.ponto ?? achado;
     const aproximado = d.ponto ? !!d.pontoAproximado : !!achado?.aproximado;
     const cliente: ParadaChamada = { lat: ponto?.lat ?? 0, lon: ponto?.lon ?? 0, endereco: d.endereco, contato: d.cliente, telefone: d.telefone, instrucoes: aproximado ? comAvisoDeAproximado(d.observacao) : d.observacao };
-    const empresa: ParadaChamada | null = base ? { lat: base.lat, lon: base.lon, endereco: base.endereco || 'Empresa', contato: '', telefone: '', instrucoes: '' } : null;
+    const empresa: ParadaChamada | null = base ? { lat: base.lat, lon: base.lon, endereco: enderecoDaBase(base), contato: '', telefone: '', instrucoes: '' } : null;
     const entrega = d.tipo === 'ENTREGA';
     return { codigo: d.codigo, tipo: d.tipo, origem: entrega ? empresa : cliente, destino: entrega ? cliente : empresa, serieEsperada: d.serie, observacao: d.farmaerp ? rotuloDaVenda(d.farmaerp.venda) : `Pedido ${d.codigo} do ERP`, pedidoErpId: l.id, agendadaPara: d.farmaerp ? agendamentoDaVenda(d.farmaerp, new Date()) : null };
   }

@@ -46,7 +46,7 @@ import { PosEntrega } from './PosEntrega';
 import { ConversaDaChamada } from './Conversa';
 import { AlertaEmergencia, LinkRastreio } from './RastreioDaChamada';
 import { AvariasDaChamada, centavosDoTexto } from './Avarias';
-import { MAX_COLETAS_EXTRAS, type ResultadoRoteiro } from '@etiquetas/shared';
+import { enderecoDaBase, MAX_COLETAS_EXTRAS, type ResultadoRoteiro } from '@etiquetas/shared';
 import { ResultadoDoRoteiro, RoteirizarPedidos } from './Roteirizar';
 
 const COR_SITUACAO: Record<SituacaoChamada, 'verde' | 'amarelo' | 'vermelho' | 'cinza'> = {
@@ -222,7 +222,7 @@ function paraCampoDataHora(iso: string): string {
 export function NovaChamadaModal({ config, mapa, aoFechar, aoCriar, rascunho, erp, juntos }: { config: ConfigEntregasEmpresa; mapa: ConfigMapa; aoFechar: () => void; aoCriar: (id: string) => void; rascunho?: RascunhoDoPedido; erp?: RascunhoPedidoErp; juntos?: RascunhoJuntos }) {
   const cliente = useQueryClient();
   const [tipo, setTipo] = useState<TipoChamada>(erp?.tipo ?? 'ENTREGA');
-  const baseComoParada = (): ParadaChamada => (config.base ? { ...paradaVazia(), lat: config.base.lat, lon: config.base.lon, endereco: config.base.endereco } : paradaVazia());
+  const baseComoParada = (): ParadaChamada => (config.base ? { ...paradaVazia(), lat: config.base.lat, lon: config.base.lon, endereco: enderecoDaBase(config.base) } : paradaVazia());
   const [origem, setOrigem] = useState<ParadaChamada>(() => juntos?.origem ?? erp?.origem ?? baseComoParada());
   const [destino, setDestino] = useState<ParadaChamada>(() => juntos?.destino ?? erp?.destino ?? rascunho?.destino ?? paradaVazia());
   const [marcando, setMarcando] = useState<'origem' | 'destino' | number | `coleta-${number}`>(erp && erp.tipo !== 'ENTREGA' ? 'origem' : 'destino');

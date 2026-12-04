@@ -22,6 +22,7 @@ import {
   type PedidoParaJuntar,
   type RascunhoJuntos,
   type SituacaoPedido,
+  enderecoDaBase,
 } from '@etiquetas/shared';
 import { EmpresaAtual, RequerPermissao, UsuarioAtual } from '../auth/decorators';
 import type { UsuarioRequisicao } from '../auth/usuario-requisicao';
@@ -127,7 +128,7 @@ export class JuntosService {
     const [primeiro, ...resto] = ordenados;
     const limpa = ({ rotulo: _r, pedidoId: _p, pedidoErpId: _e, cliente: _c, ...p }: Item): ParadaChamada => p;
     return {
-      origem: { lat: base.lat, lon: base.lon, endereco: base.endereco || 'Empresa', contato: '', telefone: '', instrucoes: '' },
+      origem: { lat: base.lat, lon: base.lon, endereco: enderecoDaBase(base), contato: '', telefone: '', instrucoes: '' },
       destino: limpa(primeiro),
       pedidoId: primeiro.pedidoId,
       pedidoErpId: primeiro.pedidoErpId,

@@ -126,6 +126,7 @@ import {
   type SituacaoChamada,
   type TipoChamada,
   type TipoVeiculo,
+  enderecoDaBase,
 } from '@etiquetas/shared';
 import { Prisma } from '@prisma/client';
 import { EmpresaAtual, Publico, RequerPermissao, UsuarioAtual } from '../auth/decorators';
@@ -870,7 +871,7 @@ export class ChamadasService implements OnApplicationBootstrap, OnModuleDestroy 
       const r = await this.fechamento.rascunhoDoPedido(empresaId, pedidoId);
       if (r.chamadaAtiva) return;
       if (r.origemDoPonto === 'NENHUM') return await anotar('Entregador não chamado: o endereço do cliente não foi achado no mapa. Chame pela tela do pedido.');
-      const origem: ParadaChamada = { lat: cfg.base.lat, lon: cfg.base.lon, endereco: cfg.base.endereco || 'Loja', contato: '', telefone: '', instrucoes: '' };
+      const origem: ParadaChamada = { lat: cfg.base.lat, lon: cfg.base.lon, endereco: enderecoDaBase(cfg.base), contato: '', telefone: '', instrucoes: '' };
       const c = await this.criar(empresaId, { tipo: 'ENTREGA', origem, destino: r.destino, serieEsperada: null, observacao: r.observacao, distribuir: true, pedidoId, agendadaPara: r.agendadaPara } as NovaChamadaDto, autorId);
       const quando = r.agendadaPara ? inicioDaDistribuicao(r.agendadaPara) : null;
       await anotar(quando && quando > new Date() ? `Chamada nº ${c.numero} aberta: a busca por entregador começa em ${dataHora(quando)}` : `Entregador chamado automaticamente (chamada nº ${c.numero})`);

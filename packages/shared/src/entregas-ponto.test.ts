@@ -46,3 +46,15 @@ describe('escolherPonto', () => {
     expect(comAvisoDeAproximado('a'.repeat(400))).toHaveLength(300);
   });
 });
+
+describe('enderecoDaBase', () => {
+  it('ponto marcado sem endereço escrito ainda passa na conferência da chamada', async () => {
+    const { enderecoDaBase, problemaNaChamada } = await import('./entregas-chamadas');
+    expect(enderecoDaBase({ endereco: '' })).toBe('Ponto de partida da empresa');
+    expect(enderecoDaBase({ endereco: ' Rua A, 10 ' })).toBe('Rua A, 10');
+    const vazio = { contato: '', telefone: '', instrucoes: '' };
+    const origem = { lat: -23.55, lon: -46.63, endereco: enderecoDaBase({ endereco: '' }), ...vazio };
+    const destino = { lat: -23.56, lon: -46.65, endereco: 'Rua do Cliente, 30', ...vazio };
+    expect(problemaNaChamada({ tipo: 'ENTREGA', origem, destino, serieEsperada: null, observacao: '' } as never)).toBeNull();
+  });
+});

@@ -53,6 +53,7 @@ import {
   type TipoChamada,
   type TipoVeiculo,
   comAvisoDeAproximado,
+  enderecoDaBase,
 } from '@etiquetas/shared';
 import { Prisma } from '@prisma/client';
 import { empresaBloqueada } from '../auth/acesso-empresa';
@@ -447,7 +448,7 @@ export class IntegracaoService implements OnApplicationBootstrap, OnModuleDestro
     else {
       const { base } = await this.empresas.config(empresaId);
       if (!base) throw new ConflictException('A empresa não marcou o ponto de partida (Entregas > Configuração): mande a origem.');
-      origem = { lat: base.lat, lon: base.lon, endereco: base.endereco || 'Empresa', contato: '', telefone: '', instrucoes: '' };
+      origem = { lat: base.lat, lon: base.lon, endereco: enderecoDaBase(base), contato: '', telefone: '', instrucoes: '' };
     }
     const destino = await this.parada(empresaId, dto.destino, 'destino');
     const paradas: ParadaChamada[] = [];
