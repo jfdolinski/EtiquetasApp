@@ -6,6 +6,7 @@ import type { PerfilEntregador, SessaoEntregadorResposta } from '../../../packag
 import type { ChamadaEntregador, OfertaResumo } from '../../../packages/shared/src/entregas-chamadas';
 import { apagarSessao, clienteDa, ErroApi, gravarSessao, lerSessao, versaoDoApp, versaoPublicada, type Sessao } from './api';
 import { aoReceberResposta, pararRastreio } from './localizacao';
+import { avisarOferta } from './avisos';
 import { CartaoOferta, TelaChamada } from './TelaChamada';
 import { GuiaBateria, marcarGuiaVisto } from './Bateria';
 import { PegarNoBalcao, TermoCustodia } from './Balcao';
@@ -130,6 +131,7 @@ function Principal({ sessao, perfilInicial, encerrar }: { sessao: Sessao; perfil
       if ((await etapasGuardadas()).length) return;
       const [o, c] = await Promise.all([api<OfertaResumo | null>('/entregador/oferta'), api<ChamadaEntregador[]>('/entregador/chamadas')]);
       setOferta(o);
+      if (o) avisarOferta(o).catch(() => undefined);
       setChamadas(c);
     } catch {
       // Sem internet agora: tenta de novo no próximo ciclo.
@@ -141,7 +143,7 @@ function Principal({ sessao, perfilInicial, encerrar }: { sessao: Sessao; perfil
     const t = setInterval(() => void buscarTrabalho(), INTERVALO_TRABALHO_MS);
     return () => clearInterval(t);
   }, [trabalhando, buscarTrabalho]);
-  useEffect(() => aoReceberResposta((r) => { if (!('erro' in r) && r.oferta) setOferta(r.oferta); }), []);
+  useEffect(() => aoReceberResposta((r) => { if (!('erro' in r) && r.oferta) { setOferta(r.oferta); avisarOferta(r.oferta).catch(() => undefined); } }), []);
 
   const mudarSaldo = useCallback((saldo: number) => setPerfil((p) => (p && p.saldoDiarias !== saldo ? { ...p, saldoDiarias: saldo } : p)), []);
 

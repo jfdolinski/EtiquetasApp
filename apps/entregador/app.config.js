@@ -58,7 +58,7 @@ module.exports = {
       ['expo-image-picker', { cameraPermission: 'A câmera fotografa seus documentos e o comprovante do Pix.', photosPermission: 'Para escolher a foto de um documento ou do comprovante.', microphonePermission: false }],
       'expo-secure-store',
       ['expo-camera', { cameraPermission: 'A câmera lê o número de série das máquinas e fotografa documentos.', microphonePermission: false, recordAudioAndroid: false }],
-      ['expo-notifications', { color: '#ea580c' }],
+      ['expo-notifications', { color: '#ea580c', sounds: ['./assets/sons/chamada.wav'] }],
       ...(testeHttp ? [liberarHttp] : []),
     ],
     extra: { servidor, testeHttp },
