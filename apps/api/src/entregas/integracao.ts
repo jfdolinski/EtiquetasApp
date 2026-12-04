@@ -52,6 +52,7 @@ import {
   type SituacaoChamada,
   type TipoChamada,
   type TipoVeiculo,
+  comAvisoDeAproximado,
 } from '@etiquetas/shared';
 import { Prisma } from '@prisma/client';
 import { empresaBloqueada } from '../auth/acesso-empresa';
@@ -423,31 +424,34 @@ export class IntegracaoService implements OnApplicationBootstrap, OnModuleDestro
   }
 
   /** Ponto pelo endereço quando o sistema não manda lat/lon. */
-  private async parada(p: ParadaIntegracaoDto, nome: string): Promise<ParadaChamada> {
+  private async parada(empresaId: string, p: ParadaIntegracaoDto, nome: string): Promise<ParadaChamada> {
     let { lat, lon } = p;
     let endereco = p.endereco.trim();
+    let instrucoes = (p.instrucoes ?? '').trim().slice(0, 300);
     if (lat == null || lon == null) {
-      const achados = await this.mapas.geocodificar(endereco);
-      if (!achados.length) throw new BadRequestException(`Não encontramos o endereço de ${nome} no mapa: mande lat e lon.`);
-      lat = achados[0].lat;
-      lon = achados[0].lon;
+      // Conferido pela distância da loja: resultado longe demais é tratado como não achado.
+      const achado = await this.mapas.pontoConferido(empresaId, endereco, { comNumero: true });
+      if (!achado) throw new BadRequestException(`Não encontramos o endereço de ${nome} no mapa perto da empresa: mande lat e lon.`);
+      lat = achado.lat;
+      lon = achado.lon;
+      if (achado.qualidade === 'APROXIMADO') instrucoes = comAvisoDeAproximado(instrucoes);
     }
     endereco = endereco.slice(0, 300);
-    return { lat, lon, endereco, contato: (p.contato ?? '').trim().slice(0, 80), telefone: (p.telefone ?? '').replace(/\D/g, '').slice(0, 20), instrucoes: (p.instrucoes ?? '').trim().slice(0, 300) };
+    return { lat, lon, endereco, contato: (p.contato ?? '').trim().slice(0, 80), telefone: (p.telefone ?? '').replace(/\D/g, '').slice(0, 20), instrucoes };
   }
 
   private async montar(empresaId: string, dto: NovaChamadaIntegracaoDto): Promise<NovaChamadaDto> {
     const tipo = dto.tipo ?? 'ENTREGA';
     let origem: ParadaChamada;
-    if (dto.origem) origem = await this.parada(dto.origem, 'coleta');
+    if (dto.origem) origem = await this.parada(empresaId, dto.origem, 'coleta');
     else {
       const { base } = await this.empresas.config(empresaId);
       if (!base) throw new ConflictException('A empresa não marcou o ponto de partida (Entregas > Configuração): mande a origem.');
       origem = { lat: base.lat, lon: base.lon, endereco: base.endereco || 'Empresa', contato: '', telefone: '', instrucoes: '' };
     }
-    const destino = await this.parada(dto.destino, 'destino');
+    const destino = await this.parada(empresaId, dto.destino, 'destino');
     const paradas: ParadaChamada[] = [];
-    for (const [i, p] of (dto.paradas ?? []).entries()) paradas.push(await this.parada(p, `a parada ${i + 1}`));
+    for (const [i, p] of (dto.paradas ?? []).entries()) paradas.push(await this.parada(empresaId, p, `a parada ${i + 1}`));
     if (paradas.length && tipo !== 'ENTREGA') throw new BadRequestException('Paradas só no tipo ENTREGA.');
     return { tipo, origem, destino, serieEsperada: null, observacao: (dto.observacao ?? '').slice(0, 500), distribuir: dto.distribuir, paradasExtras: paradas, valorDeclaradoCentavos: dto.valorDeclaradoCentavos ?? null, agendadaPara: dto.agendadaPara ?? null } as NovaChamadaDto;
   }

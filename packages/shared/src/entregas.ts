@@ -312,7 +312,65 @@ export interface ConfigEntregasEmpresa {
 
 export interface ResultadoEndereco extends Ponto {
   endereco: string;
+  /** Nomes do município no mapa (cidade, vila, município): o endereço pode cair em qualquer um. */
+  cidades?: string[];
+  /** Sigla do estado no mapa. */
+  uf?: string;
+  /** O mapa achou o número da casa, e não só a rua. */
+  exato?: boolean;
 }
+
+/** O que se sabe do endereço procurado, para conferir o resultado do mapa. */
+export interface EnderecoEsperado {
+  cidade?: string;
+  uf?: string;
+  /** O endereço tem número: sem o número no mapa, o ponto é aproximado. */
+  comNumero?: boolean;
+}
+
+export type QualidadeDoPonto = 'EXATO' | 'APROXIMADO';
+
+/** Folga além do raio de atendimento: o cliente na divisa ainda é aceito. */
+export const FOLGA_DO_RAIO_KM = 5;
+
+export const AVISO_PONTO_APROXIMADO = 'Ponto aproximado no mapa (o número não foi achado): confira o endereço escrito.';
+
+const nomeDoLugar = (t: string) =>
+  t
+    .normalize('NFD')
+    .replace(/[̀-ͯ]/g, '')
+    .toLowerCase()
+    .replace(/[^a-z0-9]+/g, ' ')
+    .trim();
+
+/**
+ * O resultado do mapa que dá para usar, ou nenhum. Recusa outra cidade ou estado (quando se sabe
+ * qual é) e o que fica longe da loja (raio de atendimento + folga). Entre os que sobram, o que tem
+ * o número da casa e depois o mais perto da loja. Nunca o primeiro só por ser o primeiro: rua com o
+ * mesmo nome em outra cidade era o erro mais comum.
+ */
+export function escolherPonto(
+  resultados: ResultadoEndereco[],
+  esperado: EnderecoEsperado,
+  loja: { base: Ponto | null; raioKm: number },
+): { lat: number; lon: number; qualidade: QualidadeDoPonto } | null {
+  const cidade = esperado.cidade ? nomeDoLugar(esperado.cidade) : '';
+  const uf = (esperado.uf ?? '').trim().toUpperCase();
+  const limite = (loja.raioKm + FOLGA_DO_RAIO_KM) * 1000;
+  const validos = resultados.filter((r) => {
+    if (!coordenadaValida(r)) return false;
+    if (uf && (r.uf ?? '').toUpperCase() !== uf) return false;
+    if (cidade && !(r.cidades ?? []).some((c) => nomeDoLugar(c) === cidade)) return false;
+    return !loja.base || distanciaMetros(loja.base, r) <= limite;
+  });
+  const longe = (r: Ponto) => (loja.base ? distanciaMetros(loja.base, r) : 0);
+  const [melhor] = validos.sort((a, b) => Number(!!b.exato) - Number(!!a.exato) || longe(a) - longe(b));
+  if (!melhor) return null;
+  return { lat: melhor.lat, lon: melhor.lon, qualidade: esperado.comNumero && melhor.exato ? 'EXATO' : 'APROXIMADO' };
+}
+
+/** As instruções da parada com o aviso de ponto aproximado na frente (até 300 caracteres). */
+export const comAvisoDeAproximado = (instrucoes: string) => [AVISO_PONTO_APROXIMADO, instrucoes.trim()].filter(Boolean).join(' ').slice(0, 300);
 
 export interface ConfigMapa {
   /** Modelo de URL dos blocos do mapa ({z}/{x}/{y}). */

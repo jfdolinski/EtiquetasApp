@@ -58,6 +58,7 @@ import {
   type SituacaoPedido,
   type TipoChamada,
   type TipoVeiculo,
+  comAvisoDeAproximado,
 } from '@etiquetas/shared';
 import { Prisma } from '@prisma/client';
 import { EmpresaAtual, Publico, RequerPermissao, UsuarioAtual } from '../auth/decorators';
@@ -375,11 +376,14 @@ export class FechamentoService {
     const destino = destinoDoPedido({ clienteNome: p.clienteNome, clienteTelefone: p.clienteTelefone, endereco: endereco!, observacao: p.observacao });
     let origemDoPonto: RascunhoDoPedido['origemDoPonto'] = endereco!.localizacao ? 'CLIENTE' : 'NENHUM';
     if (origemDoPonto === 'NENHUM') {
-      const achados = await this.mapas.geocodificar(`${endereco!.rua}, ${endereco!.semNumero ? '' : endereco!.numero}, ${endereco!.cidade}, ${endereco!.uf}`).catch(() => []);
-      if (achados[0]) {
-        destino.lat = achados[0].lat;
-        destino.lon = achados[0].lon;
+      const e = endereco!;
+      const achado = await this.mapas.pontoConferido(empresaId, `${e.rua}, ${e.semNumero ? '' : e.numero}, ${e.cidade}, ${e.uf}`, { cidade: e.cidade, uf: e.uf, comNumero: !e.semNumero });
+      if (achado) {
+        destino.lat = achado.lat;
+        destino.lon = achado.lon;
         origemDoPonto = 'ENDERECO';
+        // O entregador lê o aviso nas instruções (o app de hoje já mostra).
+        if (achado.qualidade === 'APROXIMADO') destino.instrucoes = comAvisoDeAproximado(destino.instrucoes);
       }
     }
     const ativa =

@@ -111,6 +111,8 @@ export interface PedidoErp {
   telefone: string;
   endereco: string;
   ponto: Ponto | null;
+  /** O ponto veio da busca do endereço, sem o número da casa: o entregador recebe o aviso. */
+  pontoAproximado?: boolean;
   observacao: string;
   serie: string | null;
 }

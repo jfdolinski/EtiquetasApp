@@ -24,6 +24,7 @@ import {
   type SituacaoChamada,
   type SituacaoPedidoErp,
   type ProblemaEntregaFarmaerp,
+  comAvisoDeAproximado,
 } from '@etiquetas/shared';
 import { empresaBloqueada } from '../auth/acesso-empresa';
 import { EmpresaAtual, RequerPermissao, UsuarioAtual } from '../auth/decorators';
@@ -185,17 +186,20 @@ export class PedidosErpService implements OnApplicationBootstrap, OnModuleDestro
     if (!l) throw new NotFoundException('Pedido do ERP não encontrado.');
     const d = l.dados as unknown as PedidoErp;
     const { base } = await this.empresas.config(empresaId);
-    const ponto = d.ponto ?? (await this.geocodificar(d.endereco));
-    const cliente: ParadaChamada = { lat: ponto?.lat ?? 0, lon: ponto?.lon ?? 0, endereco: d.endereco, contato: d.cliente, telefone: d.telefone, instrucoes: d.observacao };
+    const achado = d.ponto ? null : await this.geocodificar(empresaId, d.endereco);
+    const ponto = d.ponto ?? achado;
+    const aproximado = d.ponto ? !!d.pontoAproximado : !!achado?.aproximado;
+    const cliente: ParadaChamada = { lat: ponto?.lat ?? 0, lon: ponto?.lon ?? 0, endereco: d.endereco, contato: d.cliente, telefone: d.telefone, instrucoes: aproximado ? comAvisoDeAproximado(d.observacao) : d.observacao };
     const empresa: ParadaChamada | null = base ? { lat: base.lat, lon: base.lon, endereco: base.endereco || 'Empresa', contato: '', telefone: '', instrucoes: '' } : null;
     const entrega = d.tipo === 'ENTREGA';
     return { codigo: d.codigo, tipo: d.tipo, origem: entrega ? empresa : cliente, destino: entrega ? cliente : empresa, serieEsperada: d.serie, observacao: d.farmaerp ? rotuloDaVenda(d.farmaerp.venda) : `Pedido ${d.codigo} do ERP`, pedidoErpId: l.id, agendadaPara: d.farmaerp ? agendamentoDaVenda(d.farmaerp, new Date()) : null };
   }
 
-  async geocodificar(endereco: string) {
+  /** O endereço em texto no mapa, conferido pela distância da loja (o texto não diz a cidade com certeza). */
+  async geocodificar(empresaId: string, endereco: string): Promise<{ lat: number; lon: number; aproximado: boolean } | null> {
     if (endereco.trim().length < 5) return null;
-    const achados = await this.mapas.geocodificar(endereco).catch(() => []);
-    return achados[0] ? { lat: achados[0].lat, lon: achados[0].lon } : null;
+    const achado = await this.mapas.pontoConferido(empresaId, endereco, { comNumero: true });
+    return achado ? { lat: achado.lat, lon: achado.lon, aproximado: achado.qualidade === 'APROXIMADO' } : null;
   }
 
   // Leitura ----------------------------------------------------------------------------------

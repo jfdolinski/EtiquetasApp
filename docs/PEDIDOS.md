@@ -30,7 +30,7 @@ Tudo é por empresa (`empresa_id`): configuração, catálogo, pedidos, numeraç
 1. **Você:** CPF, nome e celular. O CPF é obrigatório só na loja do FarmaERP; nas outras é opcional (CPF ou CNPJ, se a loja emite nota).
 2. **Endereço:** "Usar minha localização", os endereços do cliente ou "Novo endereço". "Vou retirar na loja" pula esta parte.
    - Os endereços vêm dos pedidos do mesmo CPF nesta loja (não cancelados) e do cadastro do FarmaERP, até 10, sem repetir e **sem o ponto no mapa**.
-   - Quem decide se o endereço já está confirmado é o servidor (`POST /loja/:codigo/cliente/endereco`). Vale o pedido terminado mais novo do mesmo CPF no mesmo local (`chaveDoLocal`): concluído e sem ocorrência, segue e usa o ponto dele; com ocorrência ou devolução, o cliente confirma o pino. Sem entrega anterior, também confirma.
+   - Quem decide se o endereço já está confirmado é o servidor (`POST /loja/:codigo/cliente/endereco`). Vale o pedido terminado mais novo do mesmo CPF no mesmo local (`chaveDoLocal`): concluído e sem ocorrência, segue e usa o ponto dele; com ocorrência ou devolução, o cliente confirma o pino. Sem entrega anterior, também confirma. Entrega anterior que deu certo mas sem ponto guardado também pede o pino: o ponto procurado no mapa pode errar de rua ou de cidade.
    - Minha localização: o servidor descobre a rua (`POST /loja/:codigo/local`, Nominatim) e o cliente confere. GPS com mais de 100 m de erro ou rua trocada abre o mapa.
    - O mapa abre no endereço achado ou perto da loja; sem achar o endereço, o cliente precisa mover o mapa.
    - O endereço usado fica gravado no pedido, com o ponto. Na faxina de 180 dias sai junto com o CPF. O ponto não fica no aparelho nem volta para a página.

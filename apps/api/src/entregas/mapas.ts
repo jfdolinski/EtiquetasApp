@@ -1,6 +1,6 @@
 import { Injectable, Logger, ServiceUnavailableException } from '@nestjs/common';
-import type { ConfigMapa, Ponto, ResultadoEndereco } from '@etiquetas/shared';
-import { coordenadaValida, rotaEstimada } from '@etiquetas/shared';
+import type { ConfigMapa, EnderecoEsperado, Ponto, QualidadeDoPonto, ResultadoEndereco } from '@etiquetas/shared';
+import { coordenadaValida, escolherPonto, RAIO_ATENDIMENTO_PADRAO_KM, rotaEstimada } from '@etiquetas/shared';
 import { config } from '../config';
 import { PrismaService } from '../prisma/prisma.service';
 
@@ -26,6 +26,11 @@ const INTERVALO_MINIMO_MS = 1100;
 const TEMPO_LIMITE_MS = 8000;
 /** Endereço guardado há mais que isso é perguntado de novo. */
 const VALIDADE_CACHE_MS = 90 * 86_400_000;
+/**
+ * Versão do que fica guardado: a 2 traz cidade, estado e número para conferir. As buscas antigas
+ * (sem isso, e algumas apontando para outra cidade) não são mais usadas.
+ */
+const VERSAO_CACHE = 'v2 ';
 
 export function chaveDoEndereco(texto: string): string {
   return texto
@@ -64,6 +69,15 @@ interface RespostaNominatim {
   lat?: string;
   lon?: string;
   display_name?: string;
+  address?: Record<string, unknown>;
+}
+
+/** Cidade, estado e número de um resultado do Nominatim, para conferir com o endereço procurado. */
+export function detalhesDoNominatim(a: Record<string, unknown> | undefined): Pick<ResultadoEndereco, 'cidades' | 'uf' | 'exato'> {
+  if (!a) return { cidades: [], uf: '', exato: false };
+  const texto = (k: string) => (typeof a[k] === 'string' ? (a[k] as string).trim() : '');
+  const cidades = ['city', 'town', 'village', 'municipality', 'city_district'].map(texto).filter(Boolean);
+  return { cidades, uf: /^BR-([A-Z]{2})$/.exec(texto('ISO3166-2-lvl4'))?.[1] ?? '', exato: !!texto('house_number') };
 }
 
 @Injectable()
@@ -81,8 +95,8 @@ export class MapasService implements ProvedorMapas {
   }
 
   async geocodificar(texto: string): Promise<ResultadoEndereco[]> {
-    const chave = chaveDoEndereco(texto);
-    if (chave.length < 4) return [];
+    const chave = VERSAO_CACHE + chaveDoEndereco(texto);
+    if (chave.length < VERSAO_CACHE.length + 4) return [];
     const guardado = await this.prisma.cacheGeocodificacao.findUnique({ where: { chave } });
     if (guardado && Date.now() - guardado.criadoEm.getTime() < VALIDADE_CACHE_MS) return guardado.resultados as unknown as ResultadoEndereco[];
 
@@ -93,6 +107,19 @@ export class MapasService implements ProvedorMapas {
       update: { resultados: resultados as never, criadoEm: new Date() },
     });
     return resultados;
+  }
+
+  /**
+   * O ponto do endereço já conferido (`escolherPonto`): mesma cidade e estado quando se sabe, perto
+   * da loja da empresa. Nulo quando nada confere ou a busca está fora do ar: aí alguém marca no mapa.
+   */
+  async pontoConferido(empresaId: string, texto: string, esperado: EnderecoEsperado): Promise<{ lat: number; lon: number; qualidade: QualidadeDoPonto } | null> {
+    const [achados, c] = await Promise.all([
+      this.geocodificar(texto).catch(() => [] as ResultadoEndereco[]),
+      this.prisma.configuracaoEntregas.findUnique({ where: { empresaId }, select: { baseLat: true, baseLon: true, raioAtendimentoKm: true } }),
+    ]);
+    const base = c && c.baseLat !== null && c.baseLon !== null ? { lat: c.baseLat, lon: c.baseLon } : null;
+    return escolherPonto(achados, esperado, { base, raioKm: c?.raioAtendimentoKm ?? RAIO_ATENDIMENTO_PADRAO_KM });
   }
 
   /** Rua, bairro, cidade e CEP do ponto (o que o mapa souber); nulo sem achar ou fora do ar. */
@@ -158,7 +185,7 @@ export class MapasService implements ProvedorMapas {
 
   private async buscar(texto: string): Promise<ResultadoEndereco[]> {
     const m = config().mapas;
-    const url = `${m.nominatimUrl}/search?${new URLSearchParams({ format: 'jsonv2', q: texto, countrycodes: 'br', limit: '5', 'accept-language': 'pt-BR' })}`;
+    const url = `${m.nominatimUrl}/search?${new URLSearchParams({ format: 'jsonv2', q: texto, countrycodes: 'br', limit: '10', addressdetails: '1', 'accept-language': 'pt-BR' })}`;
     let resposta: Response;
     try {
       resposta = await fetch(url, { headers: { 'User-Agent': m.agenteUsuario, Accept: 'application/json' }, signal: AbortSignal.timeout(TEMPO_LIMITE_MS) });
@@ -172,7 +199,7 @@ export class MapasService implements ProvedorMapas {
     }
     const lista = (await resposta.json().catch(() => [])) as RespostaNominatim[];
     return (Array.isArray(lista) ? lista : [])
-      .map((r) => ({ lat: Number(r.lat), lon: Number(r.lon), endereco: String(r.display_name ?? '').slice(0, 300) }))
+      .map((r) => ({ lat: Number(r.lat), lon: Number(r.lon), endereco: String(r.display_name ?? '').slice(0, 300), ...detalhesDoNominatim(r.address) }))
       .filter((r) => coordenadaValida(r) && r.endereco);
   }
 }

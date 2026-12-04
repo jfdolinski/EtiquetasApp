@@ -47,10 +47,16 @@ export function deslocar(p: { lat: number; lon: number }, norte: number, leste =
   return { lat: p.lat + norte / 111_320, lon: p.lon + leste / (111_320 * Math.cos((p.lat * Math.PI) / 180)) };
 }
 
-/** O cache de endereços responde no lugar do Nominatim (os testes nunca procuram na internet). */
-export async function enderecoConhecido(texto: string, ponto: { lat: number; lon: number } | null) {
-  const chave = texto.normalize('NFD').replace(/[\u0300-\u036f]/g, '').toLowerCase().replace(/[^a-z0-9]+/g, ' ').trim();
-  await sql(`INSERT INTO cache_geocodificacao (chave, resultados, criado_em) VALUES ($1, $2, now()) ON CONFLICT (chave) DO UPDATE SET resultados = $2, criado_em = now()`, [chave, JSON.stringify(ponto ? [{ ...ponto, endereco: texto }] : [])]);
+/**
+ * O cache de endereços responde no lugar do Nominatim (os testes nunca procuram na internet). Como o
+ * Nominatim com detalhes: "…, Cidade, UF" no fim vira a cidade e o estado do resultado, com o número achado.
+ */
+export async function enderecoConhecido(texto: string, ponto: { lat: number; lon: number } | null, detalhes: { cidades?: string[]; uf?: string; exato?: boolean } = {}) {
+  const chave = 'v2 ' + texto.normalize('NFD').replace(/[̀-ͯ]/g, '').toLowerCase().replace(/[^a-z0-9]+/g, ' ').trim();
+  const partes = texto.split(',').map((x) => x.trim());
+  const uf = /^[A-Z]{2}$/.test(partes.at(-1) ?? '') ? partes.at(-1)! : '';
+  const doTexto = uf ? { cidades: [partes.at(-2)!], uf } : { cidades: [], uf: '' };
+  await sql(`INSERT INTO cache_geocodificacao (chave, resultados, criado_em) VALUES ($1, $2, now()) ON CONFLICT (chave) DO UPDATE SET resultados = $2, criado_em = now()`, [chave, JSON.stringify(ponto ? [{ ...ponto, endereco: texto, ...doTexto, exato: true, ...detalhes }] : [])]);
 }
 
 /** O cache do endereço reverso: o que o celular acha neste ponto. */

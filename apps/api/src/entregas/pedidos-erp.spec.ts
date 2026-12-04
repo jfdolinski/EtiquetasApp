@@ -43,7 +43,7 @@ function montar(opcoes: { primeiraLeitura?: boolean; importarExistentes?: boolea
   };
   const chamadas = { criar: jest.fn(async () => ({ id: 'ch', numero: 1 })) };
   const empresas = { config: jest.fn(async () => ({ base: opcoes.base === undefined ? BASE : opcoes.base })) };
-  const mapas = { geocodificar: jest.fn(async () => opcoes.achados ?? []) };
+  const mapas = { pontoConferido: jest.fn(async () => null) };
   const s = new PedidosErpService(prisma as unknown as PrismaService, { registrar: jest.fn() } as unknown as AuditoriaService, consultas as unknown as ConsultasService, chamadas as unknown as ChamadasService, empresas as unknown as EntregasEmpresaService, mapas as unknown as MapasService);
   return { s, prisma, consultas, chamadas, mapas };
 }
@@ -62,13 +62,13 @@ describe('pedidos do ERP', () => {
     await s.ler('emp');
     expect(chamadas.criar).toHaveBeenCalledTimes(1);
     expect(chamadas.criar).toHaveBeenCalledWith('emp', expect.objectContaining({ tipo: 'ENTREGA', distribuir: true, pedidoErpId: 'id-10', origem: expect.objectContaining({ lat: BASE.lat }), destino: expect.objectContaining({ lat: -23.96, contato: 'Ana' }) }), 'u1');
-    expect(mapas.geocodificar).not.toHaveBeenCalled();
+    expect(mapas.pontoConferido).not.toHaveBeenCalled();
   });
 
   it('sem ponto, procura o endereço; sem achar, fica esperando a empresa', async () => {
     const { s, chamadas, prisma, mapas } = montar({ existentes: ['10'] });
     await s.ler('emp');
-    expect(mapas.geocodificar).toHaveBeenCalledWith('Rua B, 2, Santos');
+    expect(mapas.pontoConferido).toHaveBeenCalledWith('emp', 'Rua B, 2, Santos', { comNumero: true });
     expect(chamadas.criar).not.toHaveBeenCalled();
     expect(prisma.pedidoErpEntrega.updateMany).toHaveBeenCalledWith({ where: { id: 'id-11', situacao: 'PENDENTE' }, data: { mensagem: expect.stringMatching(/não achado no mapa/), problema: 'ADDRESS_NOT_FOUND', problemaDetalhe: null } });
   });

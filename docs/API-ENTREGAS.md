@@ -56,7 +56,7 @@ O limite é de 120 requisições por minuto. Os erros voltam com o código HTTP 
 | `referencia` | não | O número do pedido no seu sistema. A mesma referência nunca abre duas chamadas: se ela já existe, a resposta traz a chamada existente com `"criada": false`. Pode repetir o pedido sem medo de duplicar. Até 60 letras. |
 | `tipo` | não | `ENTREGA` (padrão), `COLETA` ou `DEVOLUCAO_MAQUINA`. |
 | `origem` | não | Sem ela, a chamada sai do ponto de partida da empresa (Entregas › Configuração). |
-| `destino` | sim | `endereco` com ao menos 5 letras. Sem `lat` e `lon`, o Flow procura o endereço no mapa. Se não achar, responde 400 e é preciso mandar as coordenadas. |
+| `destino` | sim | `endereco` com ao menos 5 letras. Sem `lat` e `lon`, o Flow procura o endereço no mapa e só aceita um resultado até o raio de atendimento da empresa mais 5 km. Se não achar, responde 400 e é preciso mandar as coordenadas. Achada só a rua, sem o número, as instruções da parada ganham o aviso "Ponto aproximado no mapa" para o entregador. Mandar `lat` e `lon` é sempre o mais seguro. |
 | `paradas` | não | Mais entregas depois do destino, na ordem em que vão ser feitas. Até 9, só no tipo `ENTREGA`. |
 | `valorDeclaradoCentavos` | não | Quanto vale o que vai no pacote. Limita o desconto em caso de avaria. |
 | `agendadaPara` | não | Data e hora da coleta (ISO 8601), de 15 minutos a 30 dias à frente. |

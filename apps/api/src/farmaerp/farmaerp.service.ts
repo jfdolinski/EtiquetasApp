@@ -293,7 +293,7 @@ export class FarmaerpService implements OnApplicationBootstrap, OnModuleDestroy 
     const cfg: ConfigPedidos | null = c ? { ...CONFIG_PEDIDOS_PADRAO, ...(c.config as unknown as ConfigPedidos) } : null;
     const forma = cfg?.modalidades[modalidade];
     if (cfg && forma?.ativa && !cobraPorDistancia(cfg.taxaPorDistancia, modalidade)) return { fee: decimalDosCentavos(forma.precoCentavos) };
-    const ponto = await this.pedidosErp.geocodificar(p.address.trim());
+    const ponto = await this.pedidosErp.geocodificar(loja.empresaId, p.address.trim());
     const distancia = ponto ? await this.chamadas.taxaAtePonto(loja.empresaId, ponto, p.address.trim()) : null;
     if (cfg && forma?.ativa) return { fee: decimalDosCentavos((distancia?.taxaCentavos ?? cfg.taxaPorDistancia!.semPontoCentavos) + forma.precoCentavos) };
     if (!distancia) throw erroErp(422, 'FEE_UNAVAILABLE');
@@ -436,8 +436,9 @@ export class FarmaerpService implements OnApplicationBootstrap, OnModuleDestroy 
       if (!count || l.canceladoEm) continue;
       try {
         const d = l.dados as unknown as PedidoErp;
-        const ponto = d.ponto ?? (await this.pedidosErp.geocodificar(d.endereco));
-        if (ponto) await this.prisma.pedidoErpEntrega.update({ where: { id: l.id }, data: { dados: { ...d, ponto } as never } });
+        const achado = d.ponto ? null : await this.pedidosErp.geocodificar(l.empresaId, d.endereco);
+        const ponto = d.ponto ?? (achado ? { lat: achado.lat, lon: achado.lon } : null);
+        if (achado) await this.prisma.pedidoErpEntrega.update({ where: { id: l.id }, data: { dados: { ...d, ponto, pontoAproximado: achado.aproximado } as never } });
         const i = await this.prisma.integracaoFarmaerp.findUnique({ where: { empresaId: l.empresaId }, select: { chamarAutomatico: true } });
         if (i?.chamarAutomatico && ponto) {
           await this.prisma.pedidoErpEntrega.updateMany({ where: { id: l.id, situacao: 'PENDENTE' }, data: { mensagem: null } });

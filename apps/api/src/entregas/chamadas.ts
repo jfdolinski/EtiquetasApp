@@ -365,7 +365,7 @@ export class ChamadasService implements OnApplicationBootstrap, OnModuleDestroy 
       ponto = { lat: e.localizacao.latitude, lon: e.localizacao.longitude };
       medida = 'LOCALIZACAO';
     } else {
-      const achado = await this.pontoDoEndereco(e);
+      const achado = await this.pontoDoEndereco(empresaId, e);
       if (achado) {
         ponto = achado;
         medida = 'ENDERECO';
@@ -376,10 +376,9 @@ export class ChamadasService implements OnApplicationBootstrap, OnModuleDestroy 
     return t ? { medida, ...t } : semMedir;
   }
 
-  /** O endereço procurado no mapa; nulo sem achar. */
-  async pontoDoEndereco(e: EnderecoPedido): Promise<{ lat: number; lon: number } | null> {
-    const achados = await this.mapas.geocodificar(`${e.rua}, ${e.semNumero ? '' : e.numero}, ${e.cidade}, ${e.uf}`).catch(() => []);
-    return achados[0] ? { lat: achados[0].lat, lon: achados[0].lon } : null;
+  /** O endereço procurado no mapa e conferido (mesma cidade e estado, perto da loja); nulo sem achar. */
+  pontoDoEndereco(empresaId: string, e: EnderecoPedido) {
+    return this.mapas.pontoConferido(empresaId, `${e.rua}, ${e.semNumero ? '' : e.numero}, ${e.cidade}, ${e.uf}`, { cidade: e.cidade, uf: e.uf, comNumero: !e.semNumero });
   }
 
   enderecoDoPonto(p: { lat: number; lon: number }) {

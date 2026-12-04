@@ -449,9 +449,9 @@ ${logo ? `<meta property="og:image" content="${e(origem + logo)}">\n` : ''}<meta
     if (problema) throw new BadRequestException(problema);
     const conhecido = await this.localConhecido(l.empresaId, documento, limpo);
     if (conhecido?.localizacao) return { confirmado: true, ponto: null, origem: null };
-    const ponto = await this.chamadas.pontoDoEndereco(limpo);
-    // Entregue antes sem ponto: segue se o mapa conhece o endereço.
-    if (conhecido && ponto) return { confirmado: true, ponto: null, origem: null };
+    // Sem um ponto confirmado antes, o cliente sempre confere o pino: a busca do mapa pode errar de rua ou de cidade.
+    const achado = await this.chamadas.pontoDoEndereco(l.empresaId, limpo);
+    const ponto = achado ? { lat: achado.lat, lon: achado.lon } : null;
     const loja = ponto ? null : await this.chamadas.pontoDaLoja(l.empresaId);
     return { confirmado: false, ponto: ponto ?? loja, origem: ponto ? 'ENDERECO' : loja ? 'LOJA' : null };
   }
