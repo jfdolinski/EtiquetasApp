@@ -5,6 +5,7 @@ import {
   erroDosProdutosFarmaerp,
   MAX_PAGINAS_PRODUTOS_FARMAERP,
   paginaDeProdutosFarmaerp,
+  PRODUTOS_POR_PAGINA_FARMAERP,
   urlDosProdutosFarmaerp,
   type Registro,
 } from '@etiquetas/shared';
@@ -15,11 +16,12 @@ import { assinaturaFarmaerp } from './assinatura';
 import { conferirDestinoFarmaerp } from './destino';
 
 const ESPERA_PAGINA_MS = 30_000;
-const ESPERA_TOTAL_MS = 120_000;
+const ESPERA_TOTAL_MS = 240_000;
 /** Uma página de 1.000 produtos cabe com folga em 5 MB. */
 const MAX_BYTES_PAGINA = 5 * 1024 * 1024;
-const MAX_PRODUTOS = 20_000;
-/** Busca da avulsa, posts e telas: a lista inteira vale por 5 minutos, para não baixar 50 páginas a cada busca. */
+const MAX_PRODUTOS = MAX_PAGINAS_PRODUTOS_FARMAERP * PRODUTOS_POR_PAGINA_FARMAERP;
+const LISTA_GRANDE_DEMAIS = `A lista de produtos do FarmaERP passou de ${MAX_PRODUTOS.toLocaleString('pt-BR')} produtos, o máximo que o Flow lê. A lista anterior continua valendo.`;
+/** Busca da avulsa, posts e telas: a lista inteira vale por 5 minutos, para não baixar todas as páginas a cada busca. */
 export const VALIDADE_CACHE_PRODUTOS_MS = 5 * 60_000;
 
 /** Corpo da resposta até o limite: um servidor que manda sem fim não segura a memória. */
@@ -134,12 +136,13 @@ export class ProdutosFarmaerpService {
       }
       const { registros: daPagina, proximo } = paginaDeProdutosFarmaerp(json);
       registros.push(...daPagina);
-      if (registros.length >= MAX_PRODUTOS || !proximo) return comCategoriaGeral(registros.slice(0, MAX_PRODUTOS));
+      if (registros.length > MAX_PRODUTOS) throw new Error(LISTA_GRANDE_DEMAIS);
+      if (!proximo) return comCategoriaGeral(registros);
       if (vistos.has(proximo)) throw new Error('O FarmaERP repetiu o mesmo "next_cursor": a lista não termina.');
       vistos.add(proximo);
       cursor = proximo;
       if (Date.now() > fim) throw new Error('O FarmaERP demorou demais para mandar a lista de produtos.');
     }
-    throw new Error(`A lista de produtos do FarmaERP passou de ${MAX_PAGINAS_PRODUTOS_FARMAERP} páginas.`);
+    throw new Error(LISTA_GRANDE_DEMAIS);
   }
 }

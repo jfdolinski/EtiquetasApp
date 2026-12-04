@@ -297,9 +297,10 @@ Campos a mais são ignorados. Mande só o que pode ir para o cliente: custo, mar
 têm campo de propósito.
 
 **Limites do lado do Flow:**
-- até 50 páginas e 20.000 produtos;
+- até 100 páginas e 100.000 produtos; passando disso, a leitura falha com aviso e a lista anterior
+  continua valendo (nada é cortado em silêncio);
 - 5 MB por página;
-- 30 s por página e 2 minutos no total.
+- 30 s por página e 4 minutos no total.
 
 O mesmo `next_cursor` duas vezes é tratado como erro. O Flow não segue redirecionamento, e o endereço
 precisa ser HTTPS público, como no webhook.

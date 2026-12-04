@@ -652,8 +652,8 @@ export const COLUNAS_CATALOGO_FARMAERP: ColunasCatalogo = {
   colunaCodigoBarras: 'codigo_barras',
 };
 
-/** Até 50 páginas de até 1.000 produtos: o mesmo teto das consultas do catálogo. */
-export const MAX_PAGINAS_PRODUTOS_FARMAERP = 50;
+/** Até 100 páginas de até 1.000 produtos. Passou disso, a leitura falha e diz por quê: nunca corta a lista em silêncio. */
+export const MAX_PAGINAS_PRODUTOS_FARMAERP = 100;
 export const PRODUTOS_POR_PAGINA_FARMAERP = 1000;
 
 export function urlDosProdutosFarmaerp(apiUrl: string, filialId: string, cursor: string | null): string {

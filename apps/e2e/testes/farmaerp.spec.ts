@@ -588,6 +588,22 @@ test('Pedidos: a lista do FarmaERP é a fotografia da loja; falha mantém a ante
     expect((await atualizar()).j).toMatchObject({ erro: null, quantidadeItens: 1 });
     expect((await codigos()).map((i) => i.codigo)).toEqual(['1']);
 
+    // Mais de 20.000 produtos: o que tem estoque na última página entra na loja.
+    const paginaGrande = (url: string, ultima: number) => {
+      const n = Number(/cursor=c([0-9]+)/.exec(url)?.[1] ?? 0);
+      const products = Array.from({ length: 1000 }, (_, i) => ({ code: String(n * 1000 + i + 1), name: `Produto ${n * 1000 + i + 1}`, price: '1.00', stock: n === ultima && i === 999 ? '4' : '0' }));
+      return { status: 200, corpo: { products, next_cursor: n < ultima ? `c${n + 1}` : null } };
+    };
+    resposta = (url) => paginaGrande(url, 24);
+    expect((await atualizar()).j).toMatchObject({ erro: null, quantidadeItens: 1 });
+    expect((await codigos()).map((i) => i.codigo)).toEqual(['25000']);
+    // Acima do máximo: nada é cortado em silêncio, o motivo aparece e a lista anterior fica.
+    resposta = (url) => paginaGrande(url, 200);
+    expect((await atualizar()).j.erro).toMatch(/passou de 100.000 produtos/);
+    expect((await codigos()).map((i) => i.codigo)).toEqual(['25000']);
+    resposta = { status: 200, corpo: { products: [{ code: '1', name: 'Dipirona', price: '11.90', stock: '30' }], next_cursor: null } };
+    expect((await atualizar()).j).toMatchObject({ erro: null, quantidadeItens: 1 });
+
     // Assinatura recusada e filial desconhecida: a frase de cada um, e a lista continua.
     resposta = { status: 401, corpo: { code: 'FA674' } };
     expect((await atualizar()).j.erro).toMatch(/recusou a assinatura do Flow \(FA674\)/);
