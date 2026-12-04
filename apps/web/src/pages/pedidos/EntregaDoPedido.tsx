@@ -36,7 +36,7 @@ export function EntregaDoPedido({ p }: { p: Pedido }) {
   if (!ve) return null;
   const ativa = chamadas.data?.find((c) => !SITUACOES_FINAIS.includes(c.situacao));
   // Pedido do caixa do FarmaERP: a entrega vem de lá (Pedidos do ERP).
-  const podeChamar = pode('entrega.gerenciar') && !p.noCaixa && pedidoPodeChamarEntregador(p) && !ativa;
+  const podeChamar = pode('entrega.gerenciar') && pedidoPodeChamarEntregador(p) && !ativa;
   if (!chamadas.data?.length && !podeChamar) return null;
 
   return (

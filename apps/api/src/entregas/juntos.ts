@@ -23,7 +23,6 @@ import {
   type RascunhoJuntos,
   type SituacaoPedido,
 } from '@etiquetas/shared';
-import { caixaFarmaerpDesde, foraDoCaixa } from '../farmaerp/caixa';
 import { EmpresaAtual, RequerPermissao, UsuarioAtual } from '../auth/decorators';
 import type { UsuarioRequisicao } from '../auth/usuario-requisicao';
 import { ChamadasService } from './chamadas';
@@ -73,11 +72,9 @@ export class JuntosService {
   /** Com entrega e sem chamada em andamento (nem como parada de outra). */
   async disponiveis(empresaId: string): Promise<PedidoParaJuntar[]> {
     const ativas = { in: ['ABERTA', ...SITUACOES_EM_ANDAMENTO] };
-    // Pedido do caixa do FarmaERP já aparece pela entrega que o caixa manda (Pedidos do ERP).
-    const caixa = foraDoCaixa(await caixaFarmaerpDesde(this.prisma, empresaId));
     const [flow, erp] = await Promise.all([
       this.prisma.pedido.findMany({
-        where: { empresaId, situacao: { in: ['EM_SEPARACAO', 'PRONTO'] }, modalidade: { not: 'RETIRADA' }, chamadasEntrega: { none: { situacao: ativas } }, ...caixa },
+        where: { empresaId, situacao: { in: ['EM_SEPARACAO', 'PRONTO'] }, modalidade: { not: 'RETIRADA' }, chamadasEntrega: { none: { situacao: ativas } } },
         orderBy: { criadoEm: 'asc' },
         take: 100,
         select: { id: true, numero: true, situacao: true, modalidade: true, endereco: true, clienteNome: true },

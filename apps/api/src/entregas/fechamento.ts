@@ -58,10 +58,7 @@ import {
   type SituacaoPedido,
   type TipoChamada,
   type TipoVeiculo,
-  MENSAGEM_ENTREGA_NO_CAIXA,
-  pedidoNoCaixaFarmaerp,
 } from '@etiquetas/shared';
-import { caixaFarmaerpDesde } from '../farmaerp/caixa';
 import { Prisma } from '@prisma/client';
 import { EmpresaAtual, Publico, RequerPermissao, UsuarioAtual } from '../auth/decorators';
 import type { UsuarioRequisicao } from '../auth/usuario-requisicao';
@@ -373,7 +370,6 @@ export class FechamentoService {
   async rascunhoDoPedido(empresaId: string, pedidoId: string, agora = new Date()): Promise<RascunhoDoPedido> {
     const p = await this.prisma.pedido.findFirst({ where: { id: pedidoId, empresaId }, select: { id: true, numero: true, situacao: true, modalidade: true, agendamento: true, endereco: true, clienteNome: true, clienteTelefone: true, observacao: true, criadoEm: true, erpResultado: true, aceitoEm: true } });
     if (!p) throw new NotFoundException('Pedido não encontrado.');
-    if (pedidoNoCaixaFarmaerp(await caixaFarmaerpDesde(this.prisma, empresaId), p)) throw new ConflictException(MENSAGEM_ENTREGA_NO_CAIXA);
     const endereco = p.endereco as unknown as EnderecoPedido | null;
     if (!pedidoPodeChamarEntregador({ modalidade: p.modalidade as ModalidadeEntrega, situacao: p.situacao as SituacaoPedido, endereco })) throw new ConflictException('Só pedido com entrega, em separação ou saindo, chama entregador.');
     const destino = destinoDoPedido({ clienteNome: p.clienteNome, clienteTelefone: p.clienteTelefone, endereco: endereco!, observacao: p.observacao });

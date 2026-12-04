@@ -712,7 +712,7 @@ async function entrar(page: Page, email: string, senha: string) {
 
 test('Pedidos no caixa do FarmaERP: a loja aceita e altera no Flow; depois de descer, o caixa troca e conclui e a loja só acompanha', async ({ page }) => {
   test.setTimeout(120_000);
-  const { emp, chave } = await lojaFarmaerp();
+  const { emp, chave, C } = await lojaFarmaerp();
   const loja = await lojaDePedidos(emp);
   const antigo = await novoPedido(loja, emp.id);
   expect((await erp('/orders?status=pending', { chave })).status).toBe(200);
@@ -746,7 +746,9 @@ test('Pedidos no caixa do FarmaERP: a loja aceita e altera no Flow; depois de de
   const comProposta = await obter(p1.id);
   expect((await pedir('POST', `/loja/pedido/${comProposta.codigoAcompanhamento}/resposta`, { corpo: { versao: comProposta.proposta.versao, aceita: true }, ip: ip() })).status).toBeLessThan(300);
   expect(await pendentes()).not.toContain(String(p1.numero));
-  // Resolvido e aceito: desce com a alteração.
+  // Resolvido e aceito: desce com a alteração e o Flow chama o entregador (o FarmaERP não manda a entrega de pedido do Flow).
+  expect((await pedir('PUT', '/entregas/config', { token: emp.adminToken, corpo: { base: { ...C, endereco: 'Rua da Farmácia, 1' }, raioAtendimentoKm: 10, chamarAoAceitarPedido: true } })).status).toBe(200);
+  await sql(`UPDATE pedidos SET endereco = endereco || $2::jsonb WHERE id = $1`, [p1.id, JSON.stringify({ localizacao: { latitude: Number((C.lat + 0.01).toFixed(6)), longitude: Number(C.lon.toFixed(6)), precisaoMetros: 10 } })]);
   expect((await aceitar(p1.id)).status).toBeLessThan(300);
   expect((await aceitar(p2.id)).status).toBeLessThan(300);
   const descidos = (await erp('/orders?status=pending', { chave })).j.orders;
@@ -764,12 +766,15 @@ test('Pedidos no caixa do FarmaERP: a loja aceita e altera no Flow; depois de de
   expect(await andamento(p1.numero, { status: 'accepted', at: agora() })).toEqual({ status: 200, j: {} });
   let p = await obter(p1.id);
   expect(p).toMatchObject({ situacao: 'EM_SEPARACAO', noCaixa: true });
-  expect(p.historico.at(-1)).toMatchObject({ texto: 'Aceito' });
+  expect(p.historico.slice(-2).map((h: { texto: string }) => h.texto)).toEqual(['Aceito', expect.stringMatching(/^Entregador chamado automaticamente \(chamada nº \d+\)$/)]);
   expect((await pedir('GET', '/pedidos', { token: emp.adminToken })).j.find((x: { id: string }) => x.id === p1.id).noCaixa).toBe(true);
   const recusa = await pedir('POST', `/pedidos/${p1.id}/situacao`, { token: emp.adminToken, corpo: { situacao: 'PRONTO' } });
   expect(recusa.status).toBe(400);
   expect(recusa.j.message).toMatch(/caixa do FarmaERP/);
-  expect((await pedir('GET', `/entregas/pedidos/${p1.id}/rascunho`, { token: emp.adminToken })).status).toBe(409);
+  // A entrega continua com o Flow: a chamada aberta ao aceitar segue ligada ao pedido.
+  const chamadas = (await pedir('GET', `/entregas/chamadas?pedidoId=${p1.id}`, { token: emp.adminToken })).j;
+  expect(chamadas.map((x: { situacao: string }) => x.situacao)).toEqual(['ABERTA']);
+  expect((await pedir('GET', `/entregas/pedidos/${p1.id}/rascunho`, { token: emp.adminToken })).j.chamadaAtiva).toBeTruthy();
   // Antes da janela e recusado pelo FarmaERP: seguem com a loja.
   expect((await obter(antigo.id)).noCaixa).toBe(false);
   expect((await obter(p2.id)).noCaixa).toBe(false);

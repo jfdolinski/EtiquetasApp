@@ -803,7 +803,6 @@ export function pedidoDesceuFarmaerp(desde: Date | string | null, p: { criadoEm:
 export const MENSAGEM_ALTERACAO_DEPOIS_DE_DESCER = 'Este pedido já foi aceito e enviado ao FarmaERP: a alteração é feita lá.';
 
 export const MENSAGEM_PEDIDO_NO_CAIXA = 'Este pedido já foi aceito e desceu para o caixa do FarmaERP: daqui em diante, troca e cancelamento são feitos lá, e o cliente acompanha o andamento pelo link.';
-export const MENSAGEM_ENTREGA_NO_CAIXA = 'Este pedido é tratado no caixa do FarmaERP: a entrega sai de lá e aparece em Pedidos do ERP.';
 export const AUTOR_CAIXA_FARMAERP = 'Caixa do FarmaERP';
 
 export const STATUS_PEDIDO_FARMAERP = ['accepted', 'ready', 'completed', 'cancelled'] as const;
