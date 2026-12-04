@@ -515,6 +515,14 @@ test('Pedidos: produtos lidos da API do FarmaERP, assinados, em páginas, e a lo
     await expect(page.getByText('O FarmaERP ainda não tem a rota de produtos')).toBeVisible();
     await page.getByRole('button', { name: 'Ler os produtos agora' }).click();
     await expect(page.getByText('Dipirona 500 mg')).toBeVisible();
+    await expect(page.getByRole('cell', { name: '7890000000001' })).toBeVisible();
+    await expect(page.getByTestId('vinculos-catalogo')).toContainText('0 vinculado, 0 não achado, 2 ainda não procurado, 0 sem código');
+    // O que já foi achado no catálogo aparece como vinculado, sem nova busca.
+    await sql(`INSERT INTO fotos_produto_tela (id, empresa_id, codigo, nome, categoria, verificado_em, dados_em) VALUES (gen_random_uuid(), $1, '7890000000001', 'Dipirona', 'Remédios', now(), now())`, [emp.id]);
+    await page.getByRole('button', { name: 'Ler os produtos agora' }).click();
+    await expect(page.getByTestId('vinculos-catalogo')).toContainText('1 vinculado, 0 não achado, 1 ainda não procurado');
+    await expect(page.getByRole('row', { name: /7890000000001/ })).toContainText('Vinculado');
+    await page.screenshot({ path: 'test-results/vinculo-catalogo.png' });
     await page.getByLabel('Receber pedidos pelo link').check();
     await page.getByLabel('Endereço para retirada').fill('Rua da Farmácia, 1');
     await page.getByRole('button', { name: 'Salvar' }).click();

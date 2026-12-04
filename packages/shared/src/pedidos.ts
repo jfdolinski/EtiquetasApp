@@ -652,10 +652,16 @@ export interface ConsultaParaPedidos {
 }
 
 /** A leitura de agora, para escolher as colunas e ver o resultado antes de ligar. */
+/** Ligação do produto com o catálogo, pelo código de barras. Sai do que já foi procurado: mostrar não gasta buscas. */
+export const VINCULOS_CATALOGO = ['VINCULADO', 'NAO_ACHADO', 'NAO_PROCURADO', 'SEM_CODIGO'] as const;
+export type VinculoCatalogo = (typeof VINCULOS_CATALOGO)[number];
+
 export interface PreviaCatalogo extends Omit<ResultadoCatalogo, 'itens'> {
   colunas: string[];
   /** Os primeiros, só para conferir. */
-  itens: ItemCatalogo[];
+  itens: (ItemCatalogo & { vinculo: VinculoCatalogo })[];
+  /** Quantos dos produtos aproveitados estão em cada situação do catálogo. */
+  vinculos: Record<VinculoCatalogo, number>;
   total: number;
   banidos: number;
   /** Com `dadosDoCatalogo`: ficam de fora por não ter (ainda) nome e categoria no catálogo. Os que nunca foram procurados entram quando forem achados. */

@@ -31,6 +31,7 @@ import {
   type ItemCatalogo,
   type ItemConteudoTela,
   type PreviaCatalogo,
+  type VinculoCatalogo,
   separacaoVigente,
 } from '@etiquetas/shared';
 import { empresaBloqueada } from '../auth/acesso-empresa';
@@ -382,7 +383,23 @@ export class ConfiguracaoPedidosService implements OnApplicationBootstrap, OnMod
     // Com os dados do catálogo, mostra como fica com o que já foi conferido (a prévia não gasta buscas).
     const cfgPrevia = { ...CONFIG_PEDIDOS_PADRAO, ...col, comFotos: false };
     const { itens, semCatalogo } = pronto && col.dadosDoCatalogo ? await this.comCatalogo(empresaId, resultado.itens, cfgPrevia) : { itens: resultado.itens, semCatalogo: undefined };
-    return { ...resultado, itens: itens.slice(0, ITENS_NA_PREVIA), total: itens.length, colunas, banidos: todos.length - registros.length, ...(semCatalogo !== undefined ? { semCatalogo } : {}) };
+    const vinculoDe = await this.vinculos(empresaId, resultado.itens);
+    const vinculos: PreviaCatalogo['vinculos'] = { VINCULADO: 0, NAO_ACHADO: 0, NAO_PROCURADO: 0, SEM_CODIGO: 0 };
+    for (const i of resultado.itens) vinculos[vinculoDe(i)]++;
+    return { ...resultado, itens: itens.slice(0, ITENS_NA_PREVIA).map((i) => ({ ...i, vinculo: vinculoDe(i) })), vinculos, total: itens.length, colunas, banidos: todos.length - registros.length, ...(semCatalogo !== undefined ? { semCatalogo } : {}) };
+  }
+
+  /** Situação de cada produto no catálogo, só pelo que já está guardado (nenhuma busca sai daqui). */
+  private async vinculos(empresaId: string, itens: ItemCatalogo[]): Promise<(i: ItemCatalogo) => VinculoCatalogo> {
+    const comCodigo = itens.flatMap((i): ItemConteudoTela[] => (codigoParaCatalogo(i.codigoBarras) ? [{ nome: '', preco: '', codigo: i.codigoBarras }] : []));
+    const { guardadas } = await this.fotos.aplicar(empresaId, comCodigo);
+    return (i) => {
+      const codigo = codigoParaCatalogo(i.codigoBarras);
+      if (!codigo) return 'SEM_CODIGO';
+      const g = guardadas.get(codigo);
+      if (!g) return 'NAO_PROCURADO';
+      return g.mime || g.nome || g.categoria ? 'VINCULADO' : 'NAO_ACHADO';
+    };
   }
 
   // Cópia dos produtos ---------------------------------------------------------------------

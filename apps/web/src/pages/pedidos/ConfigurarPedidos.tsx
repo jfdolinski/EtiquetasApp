@@ -41,6 +41,8 @@ import {
   type PreviaCatalogo,
   type SalvarConfiguracaoPedidos,
   type SituacaoCatalogo,
+  type VinculoCatalogo,
+  VINCULOS_CATALOGO,
 } from '@etiquetas/shared';
 import { api } from '../../api';
 import { useAuth } from '../../auth';
@@ -574,6 +576,13 @@ function Secao({ titulo, children }: { titulo: string; children: React.ReactNode
   );
 }
 
+const ROTULO_VINCULO: Record<VinculoCatalogo, { texto: string; cor: string }> = {
+  VINCULADO: { texto: 'Vinculado', cor: 'text-green-700' },
+  NAO_ACHADO: { texto: 'Não achado', cor: 'text-amber-700' },
+  NAO_PROCURADO: { texto: 'Ainda não procurado', cor: 'text-slate-500' },
+  SEM_CODIGO: { texto: 'Sem código de barras válido', cor: 'text-red-700' },
+};
+
 function ResultadoPrevia({ previa }: { previa: PreviaCatalogo }) {
   const fora = [
     previa.descartados && `${previa.descartados} sem código, nome ou preço`,
@@ -588,14 +597,19 @@ function ResultadoPrevia({ previa }: { previa: PreviaCatalogo }) {
       <p className="border-b border-slate-200 bg-slate-50 px-3 py-2 text-sm text-slate-700">
         <strong>{previa.total}</strong> produtos entram no catálogo{fora.length ? `; ficaram de fora: ${fora.join(', ')}` : ''}.
       </p>
+      <p className="border-b border-slate-200 px-3 py-2 text-xs text-slate-600" data-testid="vinculos-catalogo">
+        Catálogo, pelo código de barras: {VINCULOS_CATALOGO.map((v) => `${previa.vinculos[v]} ${ROTULO_VINCULO[v].texto.toLowerCase()}`).join(', ')}.
+      </p>
       {previa.itens.length > 0 && (
         <div className="max-h-72 overflow-auto">
           <table className="w-full text-left text-xs">
             <thead className="sticky top-0 bg-white text-slate-500">
               <tr>
                 <th className="px-3 py-1.5 font-medium">Código</th>
+                <th className="px-3 py-1.5 font-medium">Código de barras</th>
                 <th className="px-3 py-1.5 font-medium">Produto</th>
                 <th className="px-3 py-1.5 font-medium">Categoria</th>
+                <th className="px-3 py-1.5 font-medium">Catálogo</th>
                 <th className="px-3 py-1.5 text-right font-medium">Estoque</th>
                 <th className="px-3 py-1.5 text-right font-medium">Preço</th>
               </tr>
@@ -604,8 +618,10 @@ function ResultadoPrevia({ previa }: { previa: PreviaCatalogo }) {
               {previa.itens.map((i) => (
                 <tr key={i.codigo} className="border-t border-slate-100">
                   <td className="px-3 py-1.5 font-mono">{i.codigo}</td>
+                  <td className="px-3 py-1.5 font-mono whitespace-nowrap">{i.codigoBarras ?? ''}</td>
                   <td className="px-3 py-1.5">{i.nome}{i.unidade ? ` (${i.unidade})` : ''}</td>
                   <td className="px-3 py-1.5">{i.categoria ?? ''}</td>
+                  <td className={`px-3 py-1.5 ${ROTULO_VINCULO[i.vinculo].cor}`}>{ROTULO_VINCULO[i.vinculo].texto}</td>
                   <td className="px-3 py-1.5 text-right">{i.estoque ?? ''}</td>
                   <td className="whitespace-nowrap px-3 py-1.5 text-right">
                     {i.precoDeCentavos && <span className="mr-1 text-slate-400 line-through">{formatarCentavos(i.precoDeCentavos)}</span>}
