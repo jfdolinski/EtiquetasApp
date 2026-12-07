@@ -22,3 +22,19 @@ test('servidor, versão e dinheiro', () => {
   assert.equal(versaoMaisNova('1.0.10', '1.0.9'), true);
   assert.equal(formatarCentavos(350000), 'R$ 3.500,00');
 });
+
+test('voz da chamada nova', async () => {
+  const { valorFalado, distanciaFalada, textoFaladoDaOferta } = await import('./regras.ts');
+  assert.equal(valorFalado(1250), '12 reais e 50 centavos');
+  assert.equal(valorFalado(100), '1 real');
+  assert.equal(valorFalado(1), '1 centavo');
+  assert.equal(valorFalado(0), 'zero reais');
+  assert.equal(distanciaFalada(820), '800 metros');
+  assert.equal(distanciaFalada(10), '50 metros');
+  assert.equal(distanciaFalada(3240), '3,2 quilômetros');
+  assert.equal(distanciaFalada(1000), '1 quilômetro');
+  assert.equal(
+    textoFaladoDaOferta({ tipo: 'ENTREGA', empresa: 'Farmácia Boa', valorCentavos: 1200, metros: 3240, metrosAteColeta: 820, entregas: 2, agendadaPara: null }),
+    'Nova chamada de Farmácia Boa. Entrega, 12 reais. Coleta a 800 metros de você. Percurso de 3,2 quilômetros, com 2 entregas. Abra o aplicativo para aceitar.',
+  );
+});

@@ -164,6 +164,12 @@ export interface ConfigPedidos extends ColunasCatalogo {
   taxaPorDistancia?: TaxaPorDistancia;
   /** Aparece no alto do catálogo, como "Pedidos até as 17h saem no mesmo dia". */
   mensagem: string;
+  /**
+   * Entrega só pela localização do celular: a loja não mostra endereços guardados nem o "Novo
+   * endereço", e sem permitir a localização o cliente não fecha a entrega (retirar segue livre).
+   * Sem o campo: desligado.
+   */
+  somenteLocalizacao?: boolean;
   /** Para quem escolhe retirar. */
   enderecoRetirada: string;
   /** Ponto exato do local de retirada, para o mapa; nulo = o mapa procura pelo endereço. */
@@ -798,6 +804,14 @@ export function problemaNoEndereco(e: EnderecoPedido | null | undefined): string
   return null;
 }
 
+export const MENSAGEM_SO_LOCALIZACAO = 'Esta loja entrega pela localização do celular. Permita a localização para continuar, ou escolha retirar na loja.';
+
+/** Com a entrega só pela localização, o pedido de entrega precisa do ponto do celular (ou do pino a partir dele). */
+export function problemaNaLocalizacaoExigida(somenteLocalizacao: boolean | undefined, modalidade: ModalidadeEntrega, endereco: EnderecoPedido | null | undefined): string | null {
+  if (!somenteLocalizacao || modalidade === 'RETIRADA') return null;
+  return localizacaoLimpa(endereco?.localizacao) ? null : MENSAGEM_SO_LOCALIZACAO;
+}
+
 const semAcento = (v: string) => (v ?? '').normalize('NFD').replace(/[\u0300-\u036f]/g, '').toLowerCase().replace(/[^a-z0-9]+/g, ' ').trim();
 
 /** O mesmo local: rua, número e cidade. CEP, bairro e complemento não mudam o ponto no mapa. */
@@ -950,6 +964,8 @@ export interface CatalogoPublico {
   pedeDocumento?: boolean;
   /** Os pedidos descem para o FarmaERP: CPF obrigatório (só CPF), que também vai na nota. */
   pedeCpf?: boolean;
+  /** Entrega só pela localização do celular (`ConfigPedidos.somenteLocalizacao`). */
+  somenteLocalizacao?: boolean;
   /** Os blocos do mapa do pino. */
   mapa?: { blocos: string; atribuicao: string; zoomMaximo: number };
   faixas: FaixaAgendamento[];

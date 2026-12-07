@@ -34,6 +34,8 @@ import {
   itensParaRepetir,
   reservasDosPedidos,
   problemaNoEndereco,
+  problemaNaLocalizacaoExigida,
+  MENSAGEM_SO_LOCALIZACAO,
   localizacaoLimpa,
   pontoDoTexto,
   linkMapaRetirada,
@@ -486,5 +488,17 @@ describe('endereços do cliente', () => {
     expect(localConfirmado([cancelado, ok])).toBe(ok);
     expect(localConfirmado([problema, ok])).toBeNull();
     expect(localConfirmado([ok, problema])).toBe(ok);
+  });
+});
+
+describe('entrega só pela localização', () => {
+  const e = { cep: '01001000', rua: 'Praça da Sé', numero: '10', semNumero: false, complemento: '', bairro: 'Sé', cidade: 'São Paulo', uf: 'SP' };
+  it('exige o ponto do celular só na entrega e só com a opção ligada', () => {
+    expect(problemaNaLocalizacaoExigida(false, 'ENTREGA', e)).toBeNull();
+    expect(problemaNaLocalizacaoExigida(undefined, 'ENTREGA', null)).toBeNull();
+    expect(problemaNaLocalizacaoExigida(true, 'RETIRADA', null)).toBeNull();
+    expect(problemaNaLocalizacaoExigida(true, 'ENTREGA', e)).toBe(MENSAGEM_SO_LOCALIZACAO);
+    expect(problemaNaLocalizacaoExigida(true, 'AGENDADA', { ...e, localizacao: { latitude: 200, longitude: 0, precisaoMetros: 5 } })).toBe(MENSAGEM_SO_LOCALIZACAO);
+    expect(problemaNaLocalizacaoExigida(true, 'EXPRESSA', { ...e, localizacao: { latitude: -23.5, longitude: -46.6, precisaoMetros: 15 } })).toBeNull();
   });
 });

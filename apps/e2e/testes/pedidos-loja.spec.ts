@@ -225,6 +225,59 @@ test('localização do cliente: vira o endereço, vai com o pedido, e o servidor
   expect(erros.filter((t) => !/Failed to load resource/.test(t))).toEqual([]);
 });
 
+test('entrega só pela localização: sem endereços nem "Novo endereço", bloqueada não fecha, rua fixa e a API recusa sem o ponto', async ({ page, context }) => {
+  const e = await criarEmpresa(tokenSuper);
+  const codigo = await lojaNoAr(e, { config: { ...CONFIG, somenteLocalizacao: true } });
+  await pontoConhecido({ lat: -23.55052, lon: -46.633309 }, { cep: '01001000', rua: 'Praça da Sé', numero: '', bairro: 'Sé', cidade: 'São Paulo', uf: 'SP' });
+  await page.route('**/tile.openstreetmap.org/**', (r) => r.abort());
+  await page.setViewportSize({ width: 390, height: 844 });
+  // Um endereço guardado no aparelho de outra compra não aparece.
+  await page.goto(`/loja/${codigo}`);
+  await page.evaluate((x) => localStorage.setItem('etiquetas.loja.cliente', JSON.stringify({ nome: 'Maria Silva', telefone: '(11) 98765-4321', endereco: x })), ENDERECO);
+  await page.reload();
+  await page.getByRole('button', { name: 'Adicionar Arroz Tipo 1 5kg' }).click();
+  await page.getByRole('button', { name: 'Mais um Arroz Tipo 1 5kg' }).click();
+  await page.getByRole('button', { name: 'Ver carrinho' }).click();
+  await page.getByRole('button', { name: 'Continuar', exact: true }).click();
+  await page.getByRole('button', { name: 'Continuar', exact: true }).click();
+  await expect(page.getByTestId('so-localizacao')).toBeVisible();
+  await expect(page.getByTestId('loja-endereco-novo')).toHaveCount(0);
+  await expect(page.getByTestId('loja-endereco-cadastro')).toHaveCount(0);
+  // Sem permitir: não tem outro caminho para a entrega, só retirar.
+  await page.getByRole('button', { name: /Usar minha localização/ }).click();
+  await expect(page.getByRole('alert')).toContainText('sem ela, só dá para retirar na loja');
+  await page.screenshot({ path: 'test-results/loja-so-localizacao.png', fullPage: true });
+
+  await context.grantPermissions(['geolocation']);
+  await context.setGeolocation({ latitude: -23.5505199, longitude: -46.6333094, accuracy: 18 });
+  await page.getByRole('button', { name: /Usar minha localização/ }).click();
+  await expect(page.getByLabel('Rua')).toHaveValue('Praça da Sé');
+  await expect(page.getByLabel('Rua')).not.toBeEditable();
+  await expect(page.getByLabel('Cidade')).not.toBeEditable();
+  await page.getByLabel('Número', { exact: true }).fill('10');
+  await page.getByLabel('Complemento (opcional)').fill('Apto 12');
+  await page.getByRole('button', { name: 'Usar este endereço' }).click();
+  await page.getByRole('button', { name: 'Continuar', exact: true }).click();
+  await page.getByRole('button', { name: /Enviar pedido/ }).click();
+  await expect(page.getByRole('heading', { name: 'Pedido nº 1 enviado!' })).toBeVisible();
+  const [salvo] = await sql(`SELECT endereco FROM pedidos WHERE empresa_id = $1`, [e.id]);
+  expect(salvo.endereco).toMatchObject({ rua: 'Praça da Sé', numero: '10', complemento: 'Apto 12', localizacao: { latitude: -23.55052, longitude: -46.633309, precisaoMetros: 18 } });
+
+  // Pela API, sem o ponto: entrega recusada (nem o ponto de uma entrega anterior vale), retirada passa.
+  const det = [{ codigo: '20', quantidade: 11, precoCentavos: 299 }];
+  const sem = await pedir('POST', `/loja/${codigo}/pedidos`, { corpo: pedido({ itens: det }), ip: ip() });
+  expect(sem.status).toBe(400);
+  expect(JSON.stringify(sem.j)).toContain('localização do celular');
+  const cotacao = await pedir('POST', `/loja/${codigo}/entrega`, { corpo: { endereco: ENDERECO }, ip: ip() });
+  expect(cotacao.status).toBe(400);
+  const retirada = await pedir('POST', `/loja/${codigo}/pedidos`, { corpo: pedido({ itens: det, modalidade: 'RETIRADA', endereco: null }), ip: ip() });
+  expect(retirada.status).toBe(201);
+
+  // Na configuração, a opção aparece marcada.
+  const cfg = await pedir('GET', '/pedidos/configuracao', { token: e.adminToken });
+  expect(cfg.j.config.somenteLocalizacao).toBe(true);
+});
+
 test('endereço do cliente: pino na primeira vez, direto depois de entregue, pino de novo com ocorrência', async ({ page }) => {
   const e = await criarEmpresa(tokenSuper);
   const outra = await criarEmpresa(tokenSuper);

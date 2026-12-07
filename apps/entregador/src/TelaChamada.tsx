@@ -50,6 +50,7 @@ function Checklist({ valor, mudar }: { valor: ChecklistMaquina; mudar: (c: Check
 }
 import { Emergencia } from './Emergencia';
 import { MapaPrevia } from './MapaPrevia';
+import { calarVoz } from './avisos';
 import { aplicarLocal, etapasGuardadas, guardarEtapa, semInternet } from './fila';
 import { ErroApi } from './api';
 import { Alerta, Botao, Campo, Cartao, cores, Texto, Titulo, fontes } from './ui';
@@ -68,6 +69,7 @@ export function CartaoOferta({ api, oferta, aoResponder }: { api: Api; oferta: O
   async function responder(aceitar: boolean) {
     setErro(null);
     setOcupado(aceitar ? 'aceitar' : 'recusar');
+    calarVoz();
     try {
       if (aceitar) aoResponder(await api<ChamadaEntregador>(`/entregador/ofertas/${oferta.id}/aceitar`, { metodo: 'POST' }));
       else {

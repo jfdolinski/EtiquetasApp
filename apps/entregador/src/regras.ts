@@ -1,7 +1,7 @@
 // Cópias de packages/shared/src/entregas.ts e pedidos.ts: o app só importa tipos de lá.
 // packages/shared/src/entregas-app.test.ts confere que dão o mesmo resultado.
 
-import type { MotivoOcorrencia, SituacaoChamada, TipoChamada } from '../../../packages/shared/src/entregas-chamadas';
+import type { MotivoOcorrencia, OfertaResumo, SituacaoChamada, TipoChamada } from '../../../packages/shared/src/entregas-chamadas';
 import type { DadosCadastroEntregador, SituacaoEntregador, SituacaoPedidoCredito, TipoDocumentoEntregador, TipoVeiculo } from '../../../packages/shared/src/entregas';
 import type { ChecklistMaquina, EstadoMaquina } from '../../../packages/shared/src/entregas-servico';
 import type { AssinaturaEntrega, TracoAssinatura } from '../../../packages/shared/src/entregas-comprovacao';
@@ -319,4 +319,33 @@ export function quadroDoMapa(pontos: { lat: number; lon: number }[], largura: nu
       return { x: w.x - canto.x, y: w.y - canto.y };
     },
   };
+}
+
+// Voz da chamada nova (só do app, sem cópia no shared).
+
+/** "12 reais e 50 centavos", como se fala. */
+export function valorFalado(centavos: number): string {
+  const c = Math.max(0, Math.round(centavos));
+  const reais = Math.floor(c / 100);
+  const resto = c % 100;
+  const parteReais = reais ? `${reais} ${reais === 1 ? 'real' : 'reais'}` : '';
+  const parteCentavos = resto ? `${resto} ${resto === 1 ? 'centavo' : 'centavos'}` : '';
+  return [parteReais, parteCentavos].filter(Boolean).join(' e ') || 'zero reais';
+}
+
+/** "3,2 quilômetros" ou "800 metros". */
+export function distanciaFalada(metros: number): string {
+  if (metros < 1000) return `${Math.max(0, Math.round(metros / 50) * 50) || 50} metros`;
+  const km = Math.round(metros / 100) / 10;
+  return `${km.toLocaleString('pt-BR', { maximumFractionDigits: 1 })} ${km === 1 ? 'quilômetro' : 'quilômetros'}`;
+}
+
+/** O que o app fala quando chega uma oferta: curto, para ouvir dirigindo. */
+export function textoFaladoDaOferta(o: Pick<OfertaResumo, 'tipo' | 'empresa' | 'valorCentavos' | 'metros' | 'metrosAteColeta' | 'entregas' | 'agendadaPara'>): string {
+  const partes = [`Nova chamada de ${o.empresa}.`, `${ROTULO_TIPO_CHAMADA[o.tipo]}, ${valorFalado(o.valorCentavos)}.`];
+  if (o.metrosAteColeta != null) partes.push(`Coleta a ${distanciaFalada(o.metrosAteColeta)} de você.`);
+  partes.push(`Percurso de ${distanciaFalada(o.metros)}${(o.entregas ?? 1) > 1 ? `, com ${o.entregas} entregas` : ''}.`);
+  if (o.agendadaPara) partes.push('Coleta agendada.');
+  partes.push('Abra o aplicativo para aceitar.');
+  return partes.join(' ');
 }

@@ -78,6 +78,7 @@ interface Formulario {
   minimo: string;
   modalidades: Record<ModalidadeEntrega, { ativa: boolean; preco: string }>;
   porDistancia: boolean;
+  somenteLocalizacao: boolean;
   semPonto: string;
   mensagem: string;
   enderecoRetirada: string;
@@ -113,6 +114,7 @@ function formularioDe(c: ConfiguracaoPedidosResumo): Formulario {
     minimo: k.pedidoMinimoCentavos ? reais(k.pedidoMinimoCentavos) : '',
     modalidades: Object.fromEntries(MODALIDADES_ENTREGA.map((m) => [m, { ativa: k.modalidades[m].ativa, preco: reais(k.modalidades[m].precoCentavos) }])) as Formulario['modalidades'],
     porDistancia: k.taxaPorDistancia?.ativa ?? false,
+    somenteLocalizacao: k.somenteLocalizacao ?? false,
     semPonto: reais(k.taxaPorDistancia?.semPontoCentavos ?? 0),
     mensagem: k.mensagem,
     enderecoRetirada: k.enderecoRetirada,
@@ -143,6 +145,7 @@ function corpoDe(f: Formulario): SalvarConfiguracaoPedidos {
     pedidoMinimoCentavos: f.minimo.trim() ? centavosDoCampo(f.minimo) : null,
     modalidades: Object.fromEntries(MODALIDADES_ENTREGA.map((m) => [m, { ativa: f.modalidades[m].ativa, precoCentavos: f.modalidades[m].ativa ? centavosDoCampo(f.modalidades[m].preco) : 0 }])) as ConfigPedidos['modalidades'],
     taxaPorDistancia: { ativa: f.porDistancia, semPontoCentavos: f.porDistancia ? centavosDoCampo(f.semPonto) : 0 },
+    somenteLocalizacao: f.somenteLocalizacao,
     mensagem: f.mensagem,
     enderecoRetirada: f.enderecoRetirada,
     localRetirada: pontoDoTexto(f.localRetirada),
@@ -379,6 +382,15 @@ export function ConfigurarPedidos() {
             {f.porDistancia && centavosDoCampo(f.semPonto) === 0 && <p className="text-xs text-amber-700">Com R$ 0,00 aqui, quem não for achado no mapa paga só o acréscimo da forma de entrega.</p>}
             {f.porDistancia && <p className="text-xs text-slate-500">Vendedores com o aplicativo antes da versão 1.4.0 não conseguem lançar venda com entrega enquanto esta opção estiver ligada.</p>}
           </div>
+          <label className="flex items-start gap-2 rounded-md border border-slate-200 p-2.5 text-sm">
+            <input type="checkbox" className="mt-0.5" data-testid="somente-localizacao" checked={f.somenteLocalizacao} onChange={(e) => mudar({ somenteLocalizacao: e.target.checked })} />
+            <span>
+              <span className="font-medium text-slate-900">Entregar só pela localização do celular</span>
+              <span className="block text-xs text-slate-500">
+                O cliente não escolhe nem digita endereço: toca em “Usar minha localização” e só confere o número e o complemento. Sem permitir a localização, ele não fecha a compra com entrega (retirar na loja continua valendo). Não vale para as vendas pelo aplicativo.
+              </span>
+            </span>
+          </label>
           <div className="space-y-2">
             {MODALIDADES_ENTREGA.map((m) => (
               <div key={m} className="flex flex-wrap items-center gap-3 rounded-md border border-slate-200 p-2.5">

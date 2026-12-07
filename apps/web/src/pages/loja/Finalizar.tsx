@@ -10,9 +10,11 @@ import {
   FORMAS_PAGAMENTO,
   formatarCentavos,
   LIMITES_DADOS_PEDIDO,
+  MENSAGEM_SO_LOCALIZACAO,
   normalizarCelular,
   normalizarCep,
   PRECISAO_BOA_METROS,
+  problemaNaLocalizacaoExigida,
   problemaNoEndereco,
   ROTULO_MODALIDADE,
   ROTULO_PAGAMENTO,
@@ -95,6 +97,8 @@ export function Finalizar({
   const [guardado] = useState(() => ler<DadosCliente>(CHAVE_CLIENTE, { nome: '', telefone: '', endereco: ENDERECO_VAZIO }));
   const temRetirada = catalogo.modalidades.some((m) => m.modalidade === 'RETIRADA');
   const temEntrega = catalogo.modalidades.some((m) => m.modalidade !== 'RETIRADA');
+  /** A loja entrega só pela localização do celular: sem endereços guardados nem digitados. */
+  const soLocalizacao = !!catalogo.somenteLocalizacao;
   const [passo, setPasso] = useState<Passo>('cliente');
   const [nome, setNome] = useState(guardado.nome);
   const [telefone, setTelefone] = useState(guardado.telefone);
@@ -112,6 +116,9 @@ export function Finalizar({
   const [ocupado, setOcupado] = useState<string | null>(null);
   const [avisoEndereco, setAvisoEndereco] = useState<string | null>(null);
   const [cepSituacao, setCepSituacao] = useState<string | null>(null);
+  /** O que o celular achou: com a entrega só pela localização, rua, cidade e estado achados ficam fixos. */
+  const [achado, setAchado] = useState<EnderecoPedido | null>(null);
+  const fixo = (c: 'rua' | 'cidade' | 'uf') => soLocalizacao && !!doCelular && !!achado?.[c]?.trim();
 
   const [modalidade, setModalidade] = useState<ModalidadeEntrega | null>(null);
   const [faixa, setFaixa] = useState<FaixaAgendamento | null>(null);
@@ -146,7 +153,7 @@ export function Finalizar({
   const problemaDados = problemaDocumento ?? (nome.trim().length < 2 ? 'Informe o seu nome.' : !normalizarCelular(telefone) ? 'Informe um celular com DDD.' : null);
 
   useEffect(() => {
-    if (!documentoValido || achados?.documento === documentoValido) return;
+    if (soLocalizacao || !documentoValido || achados?.documento === documentoValido) return;
     let valendo = true;
     pedir<{ enderecos: EnderecoPedido[] }>(`${codigo}/cliente/enderecos`, { cpf: documentoValido })
       .then((r) => valendo && setAchados({ documento: documentoValido, enderecos: r.enderecos }))
@@ -155,13 +162,14 @@ export function Finalizar({
       valendo = false;
     };
   }, [codigo, documentoValido, achados?.documento]);
-  const procurando = !!documentoValido && achados?.documento !== documentoValido;
+  const procurando = !soLocalizacao && !!documentoValido && achados?.documento !== documentoValido;
   const enderecos = useMemo(() => {
+    if (soLocalizacao) return [];
     const doCliente = documentoValido && achados?.documento === documentoValido ? achados.enderecos : [];
     const local = guardado.endereco && !problemaNoEndereco(guardado.endereco) ? [{ ...guardado.endereco, localizacao: undefined }] : [];
     const vistos = new Set(doCliente.map(chaveDoEnderecoDoCliente));
     return [...doCliente, ...local.filter((e) => !vistos.has(chaveDoEnderecoDoCliente(e)))];
-  }, [achados, documentoValido, guardado]);
+  }, [achados, documentoValido, guardado, soLocalizacao]);
 
   // 2. Endereço ---------------------------------------------------------------------------------
   /** Com o endereço completo: segue, ou abre o mapa para confirmar o pino. */
@@ -204,7 +212,8 @@ export function Finalizar({
   };
   const usarLocalizacao = () => {
     setAvisoEndereco(null);
-    if (!('geolocation' in navigator) || !window.isSecureContext) return setAvisoEndereco('Este navegador não informa a localização. Escolha um endereço ou cadastre um novo.');
+    if (!('geolocation' in navigator) || !window.isSecureContext)
+      return setAvisoEndereco(soLocalizacao ? `Este navegador não informa a localização, e a loja entrega só por ela. Abra o link no navegador do celular${temRetirada ? ' ou escolha retirar na loja' : ''}.` : 'Este navegador não informa a localização. Escolha um endereço ou cadastre um novo.');
     const minha = (vez.current += 1);
     setOcupado('Procurando a sua localização…');
     navigator.geolocation.getCurrentPosition(
@@ -218,15 +227,17 @@ export function Finalizar({
         entregar();
         const e: EnderecoPedido = { ...ENDERECO_VAZIO, ...r.endereco, cep: mascaraCep(r.endereco?.cep ?? '') };
         setDoCelular({ ponto, local: e.rua ? chaveDaRua(e) : '' });
+        setAchado(e);
         abrirFormulario(e, e.rua ? 'Achamos a sua localização. Confira o endereço e o número.' : 'Achamos a sua localização, mas não o nome da rua. Preencha o endereço.');
       },
       (x) => {
         if (minha !== vez.current) return;
         setOcupado(null);
+        const saida = soLocalizacao ? (temRetirada ? ' A loja entrega só pela localização: sem ela, só dá para retirar na loja.' : ' A loja entrega só pela localização: sem ela, não dá para fechar a compra.') : ', ou escolha um endereço abaixo.';
         setAvisoEndereco(
           x.code === x.PERMISSION_DENIED
-            ? 'A localização está bloqueada para este site. Libere no cadeado ao lado do endereço da página, ou escolha um endereço abaixo.'
-            : 'Não deu para achar a sua localização. Confira se o GPS está ligado, ou escolha um endereço abaixo.',
+            ? `A localização está bloqueada para este site. Libere no cadeado ao lado do endereço da página e toque de novo${saida.startsWith(',') ? saida : `.${saida}`}`
+            : `Não deu para achar a sua localização. Confira se o GPS está ligado e toque de novo${saida.startsWith(',') ? saida : `.${saida}`}`,
         );
       },
       { enableHighAccuracy: true, timeout: 20000, maximumAge: 60000 },
@@ -234,7 +245,7 @@ export function Finalizar({
   };
   const seguirDoFormulario = () => {
     if (problemaNoEndereco(endereco)) return;
-    if (!doCelular) return void conferir(endereco);
+    if (!doCelular) return soLocalizacao ? setAvisoEndereco(MENSAGEM_SO_LOCALIZACAO) : void conferir(endereco);
     // Mudou a rua ou o GPS é impreciso: o cliente confirma o ponto no mapa.
     const mesmaRua = !doCelular.local || doCelular.local === chaveDaRua(endereco);
     if (mesmaRua && doCelular.ponto.precisaoMetros <= PRECISAO_BOA_METROS) {
@@ -295,7 +306,7 @@ export function Finalizar({
   // 4. Pagamento --------------------------------------------------------------------------------
   const trocoPara_ = semTroco || pagamento !== 'DINHEIRO' ? null : centavosDe(trocoTexto);
   const troco = trocoPara_ === null ? null : trocoPara(total, trocoPara_);
-  const problemaPagamento = problemaEntrega ?? (pagamento === 'DINHEIRO' && !semTroco && (trocoPara_ === null || troco === null) ? `Diga para quanto é o troco (o total é ${formatarCentavos(total)}), ou marque que não precisa.` : null);
+  const problemaPagamento = problemaEntrega ?? problemaNaLocalizacaoExigida(soLocalizacao, escolhida, comEndereco ? { ...endereco, localizacao } : null) ?? (pagamento === 'DINHEIRO' && !semTroco && (trocoPara_ === null || troco === null) ? `Diga para quanto é o troco (o total é ${formatarCentavos(total)}), ou marque que não precisa.` : null);
 
   const enviar = async () => {
     if (problemaPagamento || problemaDados) return;
@@ -337,7 +348,7 @@ export function Finalizar({
   const voltar: Record<Passo, { para: () => void; texto: string }> = {
     cliente: { para: aoVoltar, texto: 'Voltar ao carrinho' },
     endereco: { para: () => ir('cliente'), texto: 'Voltar' },
-    formulario: { para: () => ir('endereco'), texto: 'Outro endereço' },
+    formulario: { para: () => ir('endereco'), texto: soLocalizacao ? 'Voltar' : 'Outro endereço' },
     pino: { para: () => ir(doCelular ? 'formulario' : 'endereco'), texto: doCelular ? 'Voltar' : 'Outro endereço' },
     entrega: { para: () => ir(temEntrega ? 'endereco' : 'cliente'), texto: temEntrega ? 'Mudar o endereço' : 'Voltar' },
     pagamento: { para: () => ir('entrega'), texto: 'Mudar a entrega' },
@@ -384,6 +395,7 @@ export function Finalizar({
 
       {passo === 'endereco' && (
         <Bloco titulo="Onde você quer receber?">
+          {soLocalizacao && <p className="text-sm text-slate-700" data-testid="so-localizacao">A entrega é feita na localização do seu celular. Toque abaixo e permita o acesso quando o navegador pedir.</p>}
           <button type="button" disabled={!!ocupado} onClick={usarLocalizacao} className="w-full rounded-md border border-blue-600 px-3 py-3 text-sm font-medium text-blue-700 disabled:opacity-60">📍 Usar minha localização</button>
           {ocupado && (
             <p role="status" className="text-sm text-slate-600">
@@ -400,6 +412,7 @@ export function Finalizar({
                 {e.cep && <span className="text-slate-500">, CEP {mascaraCep(e.cep)}</span>}
               </button>
             ))}
+          {!soLocalizacao && (
           <button
             type="button"
             disabled={!!ocupado}
@@ -414,6 +427,7 @@ export function Finalizar({
             <span aria-hidden="true" className="flex h-6 w-6 items-center justify-center rounded-full border border-current text-base leading-none">+</span>
             Novo endereço
           </button>
+          )}
           {temRetirada && (
             <button
               type="button"
@@ -450,7 +464,7 @@ export function Finalizar({
           </Rotulo>
           {cepSituacao && <p className="text-xs text-slate-600" role="status">{cepSituacao}</p>}
           <Rotulo texto="Rua">
-            <input className={campo} autoComplete="address-line1" maxLength={LIMITES_DADOS_PEDIDO.rua} value={endereco.rua} onChange={(e) => setEndereco({ ...endereco, rua: e.target.value })} />
+            <input className={`${campo} read-only:bg-slate-100`} readOnly={fixo('rua')} autoComplete="address-line1" maxLength={LIMITES_DADOS_PEDIDO.rua} value={endereco.rua} onChange={(e) => setEndereco({ ...endereco, rua: e.target.value })} />
           </Rotulo>
           <div className="grid grid-cols-2 gap-3">
             <Rotulo texto="Número">
@@ -468,10 +482,10 @@ export function Finalizar({
           </Rotulo>
           <div className="grid grid-cols-[1fr_96px] gap-3">
             <Rotulo texto="Cidade">
-              <input className={campo} autoComplete="address-level2" maxLength={LIMITES_DADOS_PEDIDO.cidade} value={endereco.cidade} onChange={(e) => setEndereco({ ...endereco, cidade: e.target.value })} />
+              <input className={`${campo} read-only:bg-slate-100`} readOnly={fixo('cidade')} autoComplete="address-level2" maxLength={LIMITES_DADOS_PEDIDO.cidade} value={endereco.cidade} onChange={(e) => setEndereco({ ...endereco, cidade: e.target.value })} />
             </Rotulo>
             <Rotulo texto="Estado">
-              <select className={campo} value={endereco.uf} onChange={(e) => setEndereco({ ...endereco, uf: e.target.value })}>
+              <select className={`${campo} disabled:bg-slate-100`} disabled={fixo('uf')} value={endereco.uf} onChange={(e) => setEndereco({ ...endereco, uf: e.target.value })}>
                 <option value="">UF</option>
                 {UFS.map((u) => (
                   <option key={u} value={u}>{u}</option>

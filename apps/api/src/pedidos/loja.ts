@@ -49,6 +49,7 @@ import {
   type CotacaoEntrega,
   cobraPorDistancia,
   problemaNoEndereco,
+  problemaNaLocalizacaoExigida,
   taxaDaModalidade,
   formatarCentavos,
   type ConfigPedidos,
@@ -318,6 +319,7 @@ export class LojaService {
       ...(permitidas.some((m) => cobraPorDistancia(cfg.taxaPorDistancia, m)) ? { taxaPorDistancia: true } : {}),
       enderecoRetirada: permitidas.includes('RETIRADA') ? cfg.enderecoRetirada : null,
       localRetirada: permitidas.includes('RETIRADA') ? (cfg.localRetirada ?? null) : null,
+      ...(cfg.somenteLocalizacao ? { somenteLocalizacao: true } : {}),
       whatsappLoja: telefoneDaLoja(cfg.whatsappLoja ?? ''),
       pedeDocumento: await this.emiteNota(l.empresaId),
       ...((await this.clientesFarmaerp.pedidosDescem(l.empresaId)) ? { pedeCpf: true } : {}),
@@ -393,7 +395,7 @@ ${logo ? `<meta property="og:image" content="${e(origem + logo)}">\n` : ''}<meta
     const l = await this.loja(codigo, agora);
     const { cfg, aberta, faixas } = this.contexto(l, agora);
     const limpo = enderecoLimpo(endereco);
-    const problema = problemaNoEndereco(limpo);
+    const problema = problemaNoEndereco(limpo) ?? problemaNaLocalizacaoExigida(cfg.somenteLocalizacao, 'ENTREGA', limpo);
     if (problema) throw new BadRequestException(problema);
     const permitidas = modalidadesPermitidas(cfg.modalidades, aberta).filter((m) => m !== 'AGENDADA' || faixas.length > 0);
     const faixa = faixas.find((f) => f.data === agendamento?.data && f.inicio === agendamento?.inicio) ?? null;
@@ -493,7 +495,10 @@ ${logo ? `<meta property="og:image" content="${e(origem + logo)}">\n` : ''}<meta
     });
     const { itens, mudancas } = conferirCarrinho(carrinho, await catalogoComReservas(this.prisma, l.empresaId, l.itens as unknown as ItemCatalogo[]));
     if (mudancas.length) recusaPorMudanca(mudancas, itens);
-    const pedido: NovoPedido = { ...dto, itens: carrinho, endereco: dto.endereco && dto.modalidade !== 'RETIRADA' ? await this.comPontoConhecido(l.empresaId, dto.documento ?? null, enderecoLimpo(dto.endereco)) : null, agendamento: dto.agendamento ?? null, trocoParaCentavos: dto.trocoParaCentavos ?? null, observacao: dto.observacao ?? '' };
+    // Antes do ponto conhecido: com a entrega só pela localização, vale o ponto que veio do celular.
+    const semLocalizacao = problemaNaLocalizacaoExigida(cfg.somenteLocalizacao, dto.modalidade, dto.endereco ? enderecoLimpo(dto.endereco) : null);
+    if (semLocalizacao) throw new BadRequestException(semLocalizacao);
+    const pedido: NovoPedido ={ ...dto, itens: carrinho, endereco: dto.endereco && dto.modalidade !== 'RETIRADA' ? await this.comPontoConhecido(l.empresaId, dto.documento ?? null, enderecoLimpo(dto.endereco)) : null, agendamento: dto.agendamento ?? null, trocoParaCentavos: dto.trocoParaCentavos ?? null, observacao: dto.observacao ?? '' };
     const taxa = await taxaDoPedido(this.chamadas, l.empresaId, cfg, pedido, 'A taxa de entrega agora depende do endereço. Atualize a página e confira o total.', this.quandoAgendada(pedido.modalidade, pedido.agendamento, agora));
     const problema = problemaNoPedido(pedido, itens, { modalidades: cfg.modalidades, aberta, faixas, pedidoMinimoCentavos: cfg.pedidoMinimoCentavos, taxaCentavos: taxa });
     if (problema) throw new BadRequestException(problema);

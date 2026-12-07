@@ -1,7 +1,7 @@
 import { useCallback, useEffect, useState } from 'react';
 import { AppState, Linking, Platform, ScrollView, Text, View } from 'react-native';
 import type { PerfilEntregador } from '../../../packages/shared/src/entregas';
-import { notificacoesPermitidas, prepararNotificacoes } from './avisos';
+import { falar, ligarVoz, notificacoesPermitidas, prepararNotificacoes, vozLigada } from './avisos';
 import { guiaJaVisto, marcarGuiaVisto } from './Bateria';
 import { pedirPermissoes, situacaoPermissoes, type ProblemaPermissao } from './localizacao';
 import { Botao, Cartao, cores, Texto, Titulo } from './ui';
@@ -109,6 +109,11 @@ export function TelaAvisos({
     }
   }
 
+  const [voz, setVoz] = useState<boolean | null>(null);
+  useEffect(() => {
+    void vozLigada().then(setVoz);
+  }, []);
+
   async function permitirNotificacoes() {
     setOcupado(true);
     try {
@@ -150,6 +155,19 @@ export function TelaAvisos({
       {situacao?.notificacoes !== null && (
         <Item titulo="Notificações" texto={situacao?.notificacoes === false ? 'Sem notificações, a oferta de chamada só aparece com o app aberto na tela.' : 'Liberadas: a oferta toca mesmo com o celular bloqueado.'} pendente={situacao?.notificacoes === false}>
           <Botao titulo="Permitir as notificações" onPress={() => void permitirNotificacoes()} ocupado={ocupado} />
+        </Item>
+      )}
+      {Platform.OS !== 'web' && voz !== null && (
+        <Item titulo="Voz da chamada nova" texto={voz ? 'Ligada: depois do alerta, o app fala a empresa, o valor e a distância. Com o celular ligado no carro, sai pelo som do carro.' : 'Desligada: a chamada nova só toca o alerta e vibra.'} pendente={false}>
+          <Botao titulo="Ouvir um exemplo" variante="secundario" onPress={() => falar('Nova chamada de Farmácia Exemplo. Entrega, 12 reais. Coleta a 800 metros de você. Percurso de 3,2 quilômetros. Abra o aplicativo para aceitar.')} />
+          <Botao
+            titulo={voz ? 'Desligar a voz' : 'Ligar a voz'}
+            variante={voz ? 'secundario' : undefined}
+            onPress={() => {
+              ligarVoz(!voz);
+              setVoz(!voz);
+            }}
+          />
         </Item>
       )}
       <Item titulo="Bateria" texto={situacao && !situacao.bateriaVista ? 'Alguns celulares fecham o app com a tela apagada para economizar bateria, e você deixa de receber ofertas.' : 'Você já ajustou a bateria. Se o app parar de avisar, veja o guia de novo.'} pendente={!!situacao && !situacao.bateriaVista}>

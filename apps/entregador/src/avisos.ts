@@ -1,7 +1,9 @@
 import { AppState, Platform, Vibration } from 'react-native';
 import * as Notifications from 'expo-notifications';
+import * as Speech from 'expo-speech';
+import { File, Paths } from 'expo-file-system';
 import type { OfertaResumo } from '../../../packages/shared/src/entregas-chamadas';
-import { formatarCentavos, ROTULO_TIPO_CHAMADA } from './regras';
+import { formatarCentavos, ROTULO_TIPO_CHAMADA, textoFaladoDaOferta } from './regras';
 
 /**
  * Aviso de oferta sem Firebase: a tarefa de localização roda a cada 20 s mesmo com a tela
@@ -71,6 +73,55 @@ export async function avisarOferta(o: OfertaResumo): Promise<void> {
     },
     trigger: Platform.OS === 'android' ? { channelId: CANAL } : null,
   });
+  // Depois do toque de alerta, a voz: dá para ouvir dirigindo, pelo som do carro se o celular estiver ligado nele.
+  if (await vozLigada()) {
+    await new Promise((ok) => setTimeout(ok, ESPERA_ANTES_DA_VOZ_MS));
+    falar(textoFaladoDaOferta(o));
+  }
+}
+
+// Voz da chamada nova -------------------------------------------------------------------------
+// Ligada por padrão; desligar fica guardado no aparelho (guia Avisos).
+const ARQUIVO_VOZ = 'voz-chamadas.txt';
+const CHAVE_WEB_VOZ = `flow.entregador.${ARQUIVO_VOZ}`;
+/** O toque de alerta dura uns 2 s: a voz vem logo depois, sem falar por cima. */
+const ESPERA_ANTES_DA_VOZ_MS = 2500;
+
+export async function vozLigada(): Promise<boolean> {
+  try {
+    if (Platform.OS === 'web') return localStorage.getItem(CHAVE_WEB_VOZ) !== '0';
+    const f = new File(Paths.document, ARQUIVO_VOZ);
+    return !f.exists || (await f.text()).trim() !== '0';
+  } catch {
+    return true;
+  }
+}
+
+export function ligarVoz(ligada: boolean) {
+  try {
+    if (Platform.OS === 'web') localStorage.setItem(CHAVE_WEB_VOZ, ligada ? '1' : '0');
+    else new File(Paths.document, ARQUIVO_VOZ).write(ligada ? '1' : '0');
+  } catch {
+    // Sem onde guardar: fica como estava.
+  }
+}
+
+export function falar(texto: string) {
+  try {
+    Speech.stop();
+    Speech.speak(texto, { language: 'pt-BR', rate: 1 });
+  } catch {
+    // Celular sem voz instalada: a notificação e a vibração continuam avisando.
+  }
+}
+
+/** Para a voz ao aceitar ou recusar no meio da frase. */
+export function calarVoz() {
+  try {
+    Speech.stop();
+  } catch {
+    // nada a fazer
+  }
 }
 
 /** Notificações liberadas? No navegador não se aplica (nulo). */

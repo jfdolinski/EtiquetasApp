@@ -129,6 +129,7 @@ function configLimpa(c: Partial<ConfigPedidos>): ConfigPedidos {
     taxaPorDistancia: { ativa: c.taxaPorDistancia?.ativa === true, semPontoCentavos: Number.isInteger(c.taxaPorDistancia?.semPontoCentavos) ? c.taxaPorDistancia!.semPontoCentavos : 0 },
     mensagem: texto(c.mensagem, 1000),
     enderecoRetirada: texto(c.enderecoRetirada, 1000),
+    somenteLocalizacao: c.somenteLocalizacao === true,
     localRetirada:
       c.localRetirada && typeof c.localRetirada === 'object'
         ? { latitude: Math.round(Number(c.localRetirada.latitude) * 1e6) / 1e6, longitude: Math.round(Number(c.localRetirada.longitude) * 1e6) / 1e6 }
